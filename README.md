@@ -12,10 +12,12 @@ devolve, usando um único LLM:
 
 ## Situação
 
-UC-004 implementado: além do fluxo ponta a ponta (`stdin → LLM → JSON validado`) com as falhas
-previsíveis tratadas em mensagem clara no stderr (sem traceback), o projeto agora é entregável a
-terceiros — instruções de instalação, configuração e execução abaixo; os exemplos de entrada e
-saída foram capturados de uma execução real contra o portal.
+UC-006 implementado: além do fluxo ponta a ponta (`stdin → LLM → JSON validado`) com as falhas
+previsíveis tratadas em mensagem clara no stderr (sem traceback) e da entrega a terceiros, o
+programa agora registra o andamento da execução em `stderr` via `logging` da biblioteca padrão —
+início com o tamanho da entrada, cada tentativa, a categoria de cada falha e o sucesso com a
+duração. Nenhum log contém a chave, o texto dos ingredientes ou a resposta bruta do modelo; o
+`stdout` continua reservado ao JSON validado.
 
 Para rodar os testes localmente:
 
@@ -62,6 +64,10 @@ Rode todos os comandos **a partir da raiz do repositório** (a pasta que contém
 
    O `stdout` traz **somente** o JSON validado pelo contrato; mensagens e erros vão para o
    `stderr`. Use o comando acima exatamente como está, trocando só o texto entre aspas.
+
+   Em `stderr` também aparecem os **logs de execução** (nível INFO): o tamanho da entrada, cada
+   tentativa, a categoria de cada falha e a duração do sucesso. Eles nunca contêm a chave, o texto
+   dos ingredientes nem a resposta bruta do modelo — por isso podem ser compartilhados com segurança.
 
 ## Exemplo real de entrada e saída
 

@@ -6,6 +6,7 @@ função `chamar` falsa, stdin falso) e observa o resultado — nunca inspeciona
 
 import io
 import json
+import logging
 import re
 import sys
 import types
@@ -694,4 +695,81 @@ def test_env_local_nao_esta_versionado():
     if resultado.returncode != 0:
         pytest.skip("git indisponível para verificar o versionamento")
     assert ".env" not in resultado.stdout.splitlines()
+
+
+# ---------- UC-006: logs de execução sem segredos ----------
+
+CHAVE_TESTE = "chave-secreta-uc006"
+TEXTO_ENTRADA = "leite em pó, sal e ácido ascórbico (INS 300)"
+
+
+def _textos_dos_registros(caplog):
+    return [registro.getMessage() for registro in caplog.records]
+
+
+def test_analisar_registra_inicio_tentativa_e_sucesso_sem_segredos(caplog):
+    """AC 1: com `chamar` falso, os registros têm início, tentativa e sucesso; nenhum vaza segredo."""
+    config = ConfigLLM(base_url="b", modelo="m", chave=CHAVE_TESTE)
+    with caplog.at_level(logging.INFO, logger="analisador_rotulos"):
+        analisar(TEXTO_ENTRADA, config, chamar=lambda c, msgs: _resposta_json())
+    textos = _textos_dos_registros(caplog)
+    joined = "\n".join(textos)
+    assert any("início" in t and str(len(TEXTO_ENTRADA)) in t for t in textos)
+    assert any("tentativa 1 de" in t for t in textos)
+    assert any("concluída" in t for t in textos)  # sucesso com duração
+    # Nenhum segredo aparece nos registros.
+    assert CHAVE_TESTE not in joined
+    assert TEXTO_ENTRADA not in joined
+    assert _resposta_json() not in joined
+    assert "não substitui orientação médica" not in joined  # trecho da resposta bruta
+
+
+def test_analisar_entrada_vazia_registra_apenas_o_tamanho(caplog):
+    """Entrada vazia bloqueia antes do primeiro log: nem o texto (vazio) é registrado."""
+    config = ConfigLLM(base_url="b", modelo="m", chave=CHAVE_TESTE)
+    with caplog.at_level(logging.INFO, logger="analisador_rotulos"):
+        with pytest.raises(ErroAnalise):
+            analisar("   ", config, chamar=lambda c, msgs: _resposta_json())
+    assert caplog.records == []  # nada foi logado antes do guard de entrada vazia
+
+
+@pytest.mark.parametrize(
+    ("categoria", "fabricar"),
+    [
+        pytest.param("timeout", lambda: (_ for _ in ()).throw(ErroAnalise("timeout", "demorou")), id="timeout"),
+        pytest.param("indisponivel", lambda: (_ for _ in ()).throw(ErroAnalise("indisponivel", "fora")), id="indisponivel"),
+        pytest.param("resposta-invalida", lambda: "prosa em vez de json", id="resposta-invalida"),
+    ],
+)
+def test_falha_esgotada_um_registro_por_tentativa_com_categoria(categoria, fabricar, caplog):
+    """AC 2: falha simulada esgotando as tentativas → um registro por tentativa citando a categoria."""
+    def chamar_sempre_falha(config_, mensagens):
+        return fabricar()
+
+    config = ConfigLLM(base_url="b", modelo="m", chave=CHAVE_TESTE, max_tentativas=3)
+    with caplog.at_level(logging.INFO, logger="analisador_rotulos"):
+        with pytest.raises(ErroAnalise):
+            analisar(TEXTO_ENTRADA, config, chamar=chamar_sempre_falha)
+    falhas = [t for t in _textos_dos_registros(caplog) if "falha na tentativa" in t]
+    assert len(falhas) == 3
+    assert all(categoria in t for t in falhas)
+    # Um registro por tentativa, na ordem 1, 2 e 3 ("falha na tentativa N: ...").
+    assert sorted(t.split()[3].rstrip(":") for t in falhas) == ["1", "2", "3"]
+
+
+def test_main_em_sucesso_stdout_continua_sendo_json_valido(monkeypatch, capsys):
+    """AC 3: main configura logging no stderr; stdout lido por json.loads sem erro."""
+    config = ConfigLLM(base_url="b", modelo="m", chave=CHAVE_TESTE)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(TEXTO_ENTRADA))
+    monkeypatch.setattr(__main__, "carregar_config", lambda: config)
+    monkeypatch.setattr(
+        __main__, "analisar", lambda texto, cfg: analisar(texto, cfg, chamar=lambda c, m: _resposta_json())
+    )
+    assert __main__.main() == 0
+    capturado = capsys.readouterr()
+    dados = json.loads(capturado.out)  # não levanta: stdout é JSON puro
+    assert dados["ingredientes"][0]["status"] == "RESTRITO"
+    # Os logs foram para o stderr, não contaminaram o stdout.
+    assert "início da análise" in capturado.err
+    assert CHAVE_TESTE not in capturado.err
 

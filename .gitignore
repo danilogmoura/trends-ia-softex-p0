@@ -1,0 +1,23 @@
+# Segredos — credenciais sempre fora do código (AGENTS.md)
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.coverage
+dist/
+build/
+*.egg-info/
+
+# Artefatos de análise / temporários
+artifacts/
+scripts/tmp_*.py
+scripts/tmp_commit_msg.txt
+
+# Editores / SO
+.DS_Store
+Thumbs.db

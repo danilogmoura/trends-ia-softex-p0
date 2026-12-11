@@ -1,0 +1,12 @@
+{
+    // O README e os .md vivem em /mnt/z (mount Windows). O format-on-save do
+    // editor refaz as quebras de linha do arquivo inteiro e marca executavel,
+    // inchando o diff git com ruido cosmetico. Desligar isso para Markdown evita
+    // regravacoes acidentais; edite .md via terminal ou com format manual.
+    "[markdown]": {
+        "editor.formatOnSave": false,
+        "files.insertFinalNewline": false,
+        "files.trimTrailingWhitespace": false,
+        "files.trimFinalNewlines": false
+    }
+}

@@ -7,7 +7,7 @@
 | Layer | Entrega |
 | Nivel | Intermediario |
 | Depends On | [UC-003] |
-| Status | PENDING |
+| Status | COMPLETED |
 
 ## Actors
 

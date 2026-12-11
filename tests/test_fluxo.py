@@ -6,8 +6,10 @@ função `chamar` falsa, stdin falso) e observa o resultado — nunca inspeciona
 
 import io
 import json
+import re
 import sys
 import types
+from pathlib import Path
 
 import httpx2
 import pytest
@@ -27,15 +29,16 @@ from analisador_rotulos.config import (
     CHAVE_PLACEHOLDER,
     PADRAO_MAX_TENTATIVAS,
     PADRAO_TIMEOUT_SEGUNDOS,
+    VARIAVEIS_CONFIG,
     ConfigLLM,
     carregar_config,
 )
 from analisador_rotulos.contrato import ErroAnalise
 
-VARIAVEIS = ("LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY")
+VARIAVEIS = VARIAVEIS_CONFIG[:3]
 # Só as duas primeiras são obrigatórias: a chave tem placeholder (servidor não valida).
-VARIAVEIS_OBRIGATORIAS = ("LLM_BASE_URL", "LLM_MODEL")
-VARIAVEIS_TODAS = VARIAVEIS + ("LLM_TIMEOUT_SEGUNDOS", "LLM_MAX_TENTATIVAS")
+VARIAVEIS_OBRIGATORIAS = VARIAVEIS_CONFIG[:2]
+VARIAVEIS_TODAS = VARIAVEIS_CONFIG
 
 
 def _resposta_json() -> str:
@@ -538,3 +541,50 @@ def test_main_entrada_vazia_saida_um_sem_chamada_e_sem_traceback(monkeypatch, ca
     assert "entrada" in capturado.err.lower() or "ingrediente" in capturado.err.lower()
     assert "Traceback" not in capturado.err
     assert len(chamadas) == 0
+
+
+# ---------- UC-004: consistência da entrega (README, .env.example, .gitignore) ----------
+
+RAIZ = Path(__file__).resolve().parent.parent
+ENV_EXAMPLE = RAIZ / ".env.example"
+GITIGNORE = RAIZ / ".gitignore"
+
+
+def _nomes_no_env_example() -> set[str]:
+    """Nomes de variáveis definidos no .env.example (ignora comentários e linhas vazias)."""
+    nomes = set()
+    for linha in ENV_EXAMPLE.read_text(encoding="utf-8").splitlines():
+        achado = re.match(r"\s*([A-Za-z_][A-Za-z0-9_]*)\s*=", linha)
+        if achado:
+            nomes.add(achado.group(1))
+    return nomes
+
+
+def test_env_example_lista_exatamente_as_variaveis_lidas_por_config():
+    # Critério da spec: prova por leitura — não há comportamento a exercitar entre dois arquivos.
+    assert _nomes_no_env_example() == set(VARIAVEIS_CONFIG)
+
+
+def test_env_example_nao_contem_valor_de_credencial():
+    # O modelo nunca traz valor real; LLM_API_KEY aparece só vazia.
+    conteudo = ENV_EXAMPLE.read_text(encoding="utf-8")
+    assert re.search(r"^LLM_API_KEY=\S", conteudo, re.MULTILINE) is None
+
+
+@pytest.mark.parametrize("padrao", [".env", "__pycache__/", ".venv/"])
+def test_gitignore_cobre_arquivos_locais(padrao):
+    assert padrao in GITIGNORE.read_text(encoding="utf-8").splitlines()
+
+
+def test_env_local_nao_esta_versionado():
+    # `git ls-files` não pode listar o .env real (critério de aceite da spec).
+    # Sem git disponível, nada está versionado por definição — o teste é aturado, não falso-positivo.
+    import subprocess
+
+    resultado = subprocess.run(
+        ["git", "ls-files"], cwd=RAIZ, capture_output=True, text=True
+    )
+    if resultado.returncode != 0:
+        pytest.skip("git indisponível para verificar o versionamento")
+    assert ".env" not in resultado.stdout.splitlines()
+

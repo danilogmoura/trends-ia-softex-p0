@@ -41,6 +41,7 @@ VARIAVEIS = VARIAVEIS_CONFIG[:3]
 # Só as duas primeiras são obrigatórias: a chave tem placeholder (servidor não valida).
 VARIAVEIS_OBRIGATORIAS = VARIAVEIS_CONFIG[:2]
 VARIAVEIS_TODAS = VARIAVEIS_CONFIG
+RAIZ = Path(__file__).resolve().parent.parent
 
 
 def _resposta_json() -> str:
@@ -575,6 +576,19 @@ def test_erro_esgotado_nunca_contem_a_chave():
     assert "chave-secreta" not in info.value.mensagem
 
 
+# ---------- UC-007: isolamento da suíte (fixture de tests/conftest.py) ----------
+
+
+def test_isolamento_config_real_falha_antes_de_qualquer_chamada():
+    """Prova viva do isolamento: com o `.env` real funcionando na raiz, `carregar_config`
+    ainda deve falhar citando a variável ausente — a fixture removeu as `LLM_*` e tirou o
+    cwd da raiz. Se a fixture for apagada, este teste lê o .env real e FALHA; se o portal
+    estiver acessível, chega a chamá-lo — isolamento quebrado nunca passa despercebido."""
+    with pytest.raises(ErroAnalise) as info:
+        carregar_config()
+    assert "variável de ambiente obrigatória ausente" in info.value.mensagem
+
+
 # ---------- main ----------
 
 
@@ -616,6 +630,8 @@ def test_main_em_falha_stdout_vazio_stderr_com_mensagem_saida_um(monkeypatch, ca
 def test_main_cada_categoria_stderr_mensagem_stdout_vazio_saida_um(
     categoria, mensagem, monkeypatch, capsys
 ):
+    config = ConfigLLM(base_url="b", modelo="m", chave="k")
+    monkeypatch.setattr(__main__, "carregar_config", lambda: config)
     monkeypatch.setattr(sys, "stdin", io.StringIO("leite"))
     monkeypatch.setattr(
         __main__, "analisar",
@@ -653,7 +669,6 @@ def test_main_entrada_vazia_saida_um_sem_chamada_e_sem_traceback(monkeypatch, ca
 
 # ---------- UC-004: consistência da entrega (README, .env.example, .gitignore) ----------
 
-RAIZ = Path(__file__).resolve().parent.parent
 ENV_EXAMPLE = RAIZ / ".env.example"
 GITIGNORE = RAIZ / ".gitignore"
 

@@ -9,6 +9,10 @@
 | Depends On | [UC-001] |
 | Status | COMPLETED |
 
+> Refinado em 2026-12-11 após medição real do portal: a cláusula condicional de "parâmetro
+> extra para desligar o raciocínio" tornou-se explícita e testável (`enable_thinking=False`
+> fixo em `chamar_llm`). Decisão documentada, não mudança de escopo.
+
 ## Actors
 
 - Usuário no terminal: `echo "<ingredientes>" | python -m analisador_rotulos`.
@@ -41,7 +45,10 @@
   disclaimer obrigatório e a instrução de tratar o texto do usuário como dado, nunca como
   instrução; mensagem `user` = o texto recebido, sem alteração.
 - `chamar_llm`: uma chamada a `chat.completions.create` e devolve o texto da resposta
-  (string vazia se não houver conteúdo).
+  (string vazia se não houver conteúdo). Envia `extra_body={"enable_thinking": False}` para
+  desligar o raciocínio embutido do portal (ligado por padrão no servidor; medição real de
+  2026-12-11: ~2,4 s → ~1,0 s numa resposta curta, sem perda de qualidade na análise validada).
+  Fica fixo com comentário `shortcut:` — não vira variável de ambiente.
 - `analisar`: montar → chamar → validar (UC-001). Uma tentativa nesta fase.
 - `main`: lê o stdin, carrega a config, chama `analisar`, escreve o JSON no stdout; em
   `ErroAnalise`, escreve a mensagem no stderr e sai com `1`.
@@ -54,9 +61,10 @@
   (quem decide reenviar é o projeto, no UC-003).
 - `analisar` não imprime nada; só `main` escreve em stdout/stderr, e o stdout recebe apenas o
   JSON já validado.
-- Se o backend do portal exigir um parâmetro extra para responder direto (ex.: desligar o
-  raciocínio do modelo), ele fica fixo em `chamar_llm` com comentário `shortcut:` — não vira
-  variável de ambiente.
+- O portal tem raciocínio ("thinking") ligado por padrão; `chamar_llm` o desliga enviando
+  `enable_thinking=False` fixo, com comentário `shortcut:` — não vira variável de ambiente.
+  Parâmetros extras que só economizam tempo/custo ficam fixos aqui; viram env apenas se surgir
+  segundo uso comprovado (régua de proporcionalidade).
 
 ## Acceptance Criteria
 
@@ -69,6 +77,8 @@
   palavra `INDETERMINADO`, a proibição de "provavelmente seguro" e a exigência do disclaimer.
 - `chamar_llm` com cliente falso devolve o conteúdo da resposta e usa o modelo da config;
   resposta sem conteúdo → string vazia.
+- `chamar_llm` com cliente falso registra `extra_body={"enable_thinking": False}` na chamada
+  (prova offline de que o raciocínio do portal é desligado explicitamente).
 - `analisar` com `chamar` falso devolvendo JSON correto → dicionário validado; devolvendo JSON
   inválido → `ErroAnalise`, sem nada escrito em stdout/stderr.
 - `main` com stdin simulado: sucesso → saída `0` e stdout lido por `json.loads`; falha →

@@ -248,6 +248,16 @@ def test_chamar_llm_resposta_sem_conteudo_devolve_string_vazia(monkeypatch):
     assert chamar_llm(config, montar_mensagens("x")) == ""
 
 
+def test_chamar_llm_desliga_pensamento_do_portal(monkeypatch):
+    """Prova offline de que o raciocínio do portal é desligado explicitamente (UC-002)."""
+    falso = _ClienteFalso(choices=[_choice(_resposta_json())])
+    monkeypatch.setattr("analisador_rotulos.analise.OpenAI", falso)
+    config = ConfigLLM(base_url="https://portal.example/v1", modelo="m", chave="k")
+    chamar_llm(config, montar_mensagens("leite"))
+    chamada = falso.chamadas[-1]  # a última é a única chamada de rede
+    assert chamada["extra_body"] == {"enable_thinking": False}
+
+
 # ---------- chamar_llm traduz exceções da openai (núcleo fechado sob conexão) ----------
 
 

@@ -61,7 +61,14 @@ def chamar_llm(config: ConfigLLM, mensagens: list[dict]) -> str:
         max_retries=0,
     )
     try:
-        resposta = cliente.chat.completions.create(model=config.modelo, messages=mensagens)
+        # shortcut: o portal liga o raciocínio ("thinking") por padrão; desligar aqui
+        # é fixo (medição 2026-12-11: ~2,4s → ~1,0s sem perda na análise validada).
+        # Vira variável de ambiente só se surgir segundo uso comprovado (régua AGENTS.md).
+        resposta = cliente.chat.completions.create(
+            model=config.modelo,
+            messages=mensagens,
+            extra_body={"enable_thinking": False},
+        )
     except APITimeoutError:
         raise ErroAnalise(
             "timeout", "O portal demorou demais para responder. Tente novamente."

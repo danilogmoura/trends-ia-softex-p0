@@ -7,7 +7,7 @@
 | Layer | Application |
 | Nivel | Basico |
 | Depends On | [UC-001] |
-| Status | PENDING |
+| Status | COMPLETED |
 
 ## Actors
 
@@ -20,8 +20,10 @@
 
 ## Contracts & Minimal Data
 
-- **Inputs (apenas o essencial):** texto no `stdin`; variáveis `LLM_BASE_URL`, `LLM_MODEL`,
-  `LLM_API_KEY` no ambiente ou num `.env` local.
+- **Inputs (apenas o essencial):** texto no `stdin`; variáveis `LLM_BASE_URL`, `LLM_MODEL`
+  (obrigatórias) e `LLM_API_KEY` (opcional — ausente, usa o placeholder `not-needed`, pois
+  o LLM interno do portal não valida credencial; decisão de 2026-12-10, validada contra o
+  servidor) no ambiente ou num `.env` local.
 - **Outputs:** `stdout` = só o JSON validado; `stderr` = mensagens; código de saída `0` em
   sucesso e `1` em falha.
 - **Isolation Boundary:** cada parte é uma função que recebe o que precisa por parâmetro:
@@ -31,8 +33,9 @@
 ## UseCase Details
 
 - `requirements.txt` com `openai` e `python-dotenv`; pacote executável com `python -m`.
-- `carregar_config`: lê as três variáveis (a variável do processo vence o `.env`) e devolve
-  uma `dataclass` com a chave fora do `repr`. Timeout fixo e generoso nesta fase.
+- `carregar_config`: lê as variáveis (a variável do processo vence o `.env`) e devolve
+  uma `dataclass` com a chave fora do `repr`. `LLM_API_KEY` ausente ou vazia vira o
+  placeholder `not-needed`. Timeout fixo e generoso nesta fase.
 - `montar_mensagens`: mensagem `system` em pt-BR com o formato do contrato, a regra
   `INDETERMINADO` para termo ambíguo, alerta obrigatório, proibição de "provavelmente seguro",
   disclaimer obrigatório e a instrução de tratar o texto do usuário como dado, nunca como
@@ -57,9 +60,10 @@
 
 ## Acceptance Criteria
 
-- Com as três variáveis definidas, `carregar_config` devolve os valores; com o mesmo nome no
-  `.env` e no processo, vale o do processo; `repr` da config não contém a chave.
-- Variável obrigatória ausente → `ErroAnalise` cuja mensagem cita o nome da variável.
+- Com `LLM_BASE_URL` e `LLM_MODEL` definidas, `carregar_config` devolve os valores (chave
+  ausente → placeholder); com o mesmo nome no `.env` e no processo, vale o do processo;
+  `repr` da config não contém a chave.
+- `LLM_BASE_URL` ou `LLM_MODEL` ausente → `ErroAnalise` cuja mensagem cita o nome da variável.
 - `montar_mensagens` devolve duas mensagens (`system`, `user`); a `user` é idêntica ao texto
   recebido (inclusive quebras de linha); a `system` contém os três status do contrato, a
   palavra `INDETERMINADO`, a proibição de "provavelmente seguro" e a exigência do disclaimer.

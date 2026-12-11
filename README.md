@@ -12,8 +12,12 @@ devolve, usando um único LLM:
 
 ## Situação
 
-UC-001 implementado: o contrato da resposta do LLM (`analisador_rotulos/contrato.py`) valida,
-descarta campos fora do contrato e serializa — testado offline com `pytest`. As instruções de
+UC-002 implementado: o fluxo mínimo funciona — `echo "<ingredientes>" | python -m
+analisador_rotulos` lê o stdin, chama o LLM do portal uma vez e imprime no stdout só o JSON
+validado pelo contrato (UC-001). Configuração por variáveis de ambiente: só `LLM_BASE_URL` e
+`LLM_MODEL` são necessárias — o servidor interno não usa credencial (`LLM_API_KEY` é opcional;
+ausente, a config envia o placeholder `not-needed`, exigido apenas pela biblioteca `openai`).
+Fluxo testado offline com `pytest` e ponta a ponta contra o portal. As instruções de
 instalação, configuração e execução entram neste README no UC-004 (Entrega a terceiros).
 
 Para rodar os testes localmente:

@@ -142,8 +142,11 @@ comerciais/monetização.
 - **CLI (core)** — superfície primária. Entrada por `stdin`; `stdout` = JSON puro; `stderr`
   = logs/mensagens.
 - **LLM do portal** — API compatível com OpenAI; `base_url` e modelo vêm de variáveis de
-  ambiente; a chave é obrigatória no cliente mas não é validada pelo servidor; a primeira
-  chamada pode ser lenta (timeout generoso por padrão).
+  ambiente; **nenhuma credencial é necessária**: o servidor não valida chave e a variável
+  `LLM_API_KEY` é opcional (a lib `openai` exige um valor não vazio só para construir o
+  cliente, então o guardião de config injeta o placeholder `not-needed` quando ausente —
+  validado contra o servidor em 2026-12-10); a primeira chamada pode ser lenta (timeout
+  generoso por padrão).
 - **Casca HTTP mínima (último UC do Avancado)** — mesma função core, mesmo JSON, zero lógica
   nova. **Origem do requisito:** o enunciado do P0 lista "aplicação web" como fora do escopo
   obrigatório; a casca existe porque o container do portal é fechado (só acesso web por host +

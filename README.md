@@ -12,8 +12,16 @@ devolve, usando um único LLM:
 
 ## Situação
 
-Especificação pronta, código ainda não iniciado. As instruções de instalação, configuração e
-execução entram neste README no UC-004 (Entrega a terceiros).
+UC-001 implementado: o contrato da resposta do LLM (`analisador_rotulos/contrato.py`) valida,
+descarta campos fora do contrato e serializa — testado offline com `pytest`. As instruções de
+instalação, configuração e execução entram neste README no UC-004 (Entrega a terceiros).
+
+Para rodar os testes localmente:
+
+```bash
+python -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python -m pytest tests/
+```
 
 ## Como o projeto é organizado
 

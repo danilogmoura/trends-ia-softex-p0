@@ -1,0 +1,7 @@
+# Dependências do analisador de rótulos (Python 3.12).
+# UC-001 usa apenas a biblioteca padrão; as demais preparam o fluxo dos próximos UCs.
+openai>=1.40
+python-dotenv>=1.0
+
+# Desenvolvimento / testes
+pytest>=8.0

@@ -11,9 +11,10 @@ from dotenv import find_dotenv, load_dotenv
 
 from .contrato import ErroAnalise
 
-# Timeout fixo e generoso nesta fase: a primeira chamada do portal pode ser lenta.
-# UC-003 transforma isto em parâmetro por variável de ambiente.
-TIMEOUT_SEGUNDOS = 120
+# Padrões documentados (UC-003): o portal pode demorar na primeira chamada,
+# e três tentativas limitam o reenvio sem espera entre elas.
+PADRAO_TIMEOUT_SEGUNDOS = 120
+PADRAO_MAX_TENTATIVAS = 3
 
 # O LLM do portal não valida credencial; o protocolo OpenAI só exige um valor
 # não vazio na SDK. Ambiente fechado usa o placeholder (mesma prática do simple-llm).
@@ -27,6 +28,8 @@ class ConfigLLM:
     base_url: str
     modelo: str
     chave: str = field(repr=False)
+    timeout_segundos: int = PADRAO_TIMEOUT_SEGUNDOS
+    max_tentativas: int = PADRAO_MAX_TENTATIVAS
 
 
 def _exigir(nome: str) -> str:
@@ -36,13 +39,39 @@ def _exigir(nome: str) -> str:
     return valor
 
 
+def _inteiro_positivo(nome: str, padrao: int) -> int:
+    """Inteiro > 0 vindo do ambiente; ausente usa o padrão, inválido cita a variável."""
+    bruto = os.environ.get(nome, "").strip()
+    if not bruto:
+        return padrao
+    try:
+        valor = int(bruto)
+    except ValueError:
+        raise ErroAnalise(
+            "config-invalida",
+            f"{nome} deve ser um número inteiro maior que zero; valor recebido: {bruto}",
+        ) from None
+    if valor <= 0:
+        raise ErroAnalise(
+            "config-invalida", f"{nome} deve ser um número inteiro maior que zero; valor recebido: {valor}"
+        )
+    return valor
+
+
 def carregar_config() -> ConfigLLM:
     """Lê as variáveis de acesso; a variável do processo vence o `.env`."""
     # `usecwd=True`: o `.env` local é sempre o do diretório de execução.
     load_dotenv(find_dotenv(usecwd=True), override=False)
+    base_url = _exigir("LLM_BASE_URL")
+    if not base_url.startswith(("http://", "https://")):
+        raise ErroAnalise(
+            "config-invalida", "LLM_BASE_URL deve começar com http:// ou https://"
+        )
     return ConfigLLM(
-        base_url=_exigir("LLM_BASE_URL"),
+        base_url=base_url,
         modelo=_exigir("LLM_MODEL"),
         # Ausente/vazia → placeholder: o servidor interno não usa a chave.
         chave=os.environ.get("LLM_API_KEY", "").strip() or CHAVE_PLACEHOLDER,
+        timeout_segundos=_inteiro_positivo("LLM_TIMEOUT_SEGUNDOS", PADRAO_TIMEOUT_SEGUNDOS),
+        max_tentativas=_inteiro_positivo("LLM_MAX_TENTATIVAS", PADRAO_MAX_TENTATIVAS),
     )

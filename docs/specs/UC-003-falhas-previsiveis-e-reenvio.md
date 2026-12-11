@@ -7,7 +7,7 @@
 | Layer | Application |
 | Nivel | Intermediario |
 | Depends On | [UC-002] |
-| Status | PENDING |
+| Status | COMPLETED |
 
 ## Actors
 

@@ -7,7 +7,7 @@
 | Layer | Application |
 | Nivel | Avancado |
 | Depends On | [UC-004] |
-| Status | PENDING |
+| Status | COMPLETED |
 
 ## Actors
 

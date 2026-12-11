@@ -4,12 +4,18 @@
 fora do `repr` para nunca aparecer em log, traceback ou saída.
 """
 
+import logging
 import os
 from dataclasses import dataclass, field
 
 from dotenv import find_dotenv, load_dotenv
 
 from .contrato import ErroAnalise
+
+# Logger único do pacote (UC-006): `main` anexa o handler no stderr; os módulos de
+# fluxo importam esta instância e registram nela. Fica em config porque é o módulo
+# base, sem dependência interna — evita ciclo com analise.
+logger = logging.getLogger("analisador_rotulos")
 
 # Padrões documentados (UC-003): o portal pode demorar na primeira chamada,
 # e três tentativas limitam o reenvio sem espera entre elas.

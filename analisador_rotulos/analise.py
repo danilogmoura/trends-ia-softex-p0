@@ -12,8 +12,9 @@ from openai import (
     OpenAI,
     PermissionDeniedError,
 )
+import time
 
-from .config import ConfigLLM
+from .config import ConfigLLM, logger
 from .contrato import STATUS_VALIDOS, ErroAnalise, validar_resposta
 
 
@@ -119,21 +120,33 @@ def analisar(texto: str, config: ConfigLLM, chamar=chamar_llm) -> dict:
     `indisponivel` e `resposta-invalida`; `entrada-vazia`, `config-invalida` e
     `credencial-invalida` nunca são reenviadas. Reenvio imediato, sem espera.
     Esgotadas as tentativas, levanta o último erro dizendo que elas acabaram.
+
+    Registra o andamento no logger do pacote (UC-006): só tamanho, tentativa, categoria
+    e duração — nunca a chave, o texto de entrada nem a resposta bruta do modelo.
     """
     if not texto.strip():
         raise ErroAnalise(
             "entrada-vazia", "Nenhum ingrediente foi enviado. Digite o texto do rótulo."
         )
+    logger.info("início da análise: %d caracteres", len(texto))
+    inicio = time.monotonic()
     mensagens = montar_mensagens(texto)
     ultimo_erro: ErroAnalise | None = None
-    for _ in range(config.max_tentativas):
+    for tentativa in range(1, config.max_tentativas + 1):
+        logger.info("tentativa %d de %d", tentativa, config.max_tentativas)
         try:
             corpo = chamar(config, mensagens)
-            return validar_resposta(corpo)
+            resultado = validar_resposta(corpo)
         except ErroAnalise as erro:
+            # Categoria é um rótulo controlado; a mensagem pode ecoar trecho da resposta,
+            # então vai apenas para o usuário final em main, nunca para o log.
+            logger.warning("falha na tentativa %d: categoria=%s", tentativa, erro.categoria)
             if erro.categoria not in _CATEGORIAS_REENVIAVEIS:
                 raise
             ultimo_erro = erro
+        else:
+            logger.info("análise concluída em %.1fs", time.monotonic() - inicio)
+            return resultado
     raise ErroAnalise(
         ultimo_erro.categoria,
         f"{ultimo_erro.mensagem} (tentativas esgotadas: {config.max_tentativas})",

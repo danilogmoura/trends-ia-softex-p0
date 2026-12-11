@@ -108,6 +108,8 @@ lista exatamente essas variáveis.
 | `LLM_API_KEY` | Não | Chave de acesso. O servidor interno não a valida; ausente, vai o placeholder `not-needed`. | `not-needed` |
 | `LLM_TIMEOUT_SEGUNDOS` | Não | Segundos de espera máxima por chamada ao LLM (inteiro > 0). | `120` |
 | `LLM_MAX_TENTATIVAS` | Não | Máximo de tentativas para falhas reenviáveis (inteiro > 0). | `3` |
+| `LLM_TEMPERATURE` | Não | Temperatura da geração, número entre 0 e 2. | `1.0` |
+| `LLM_MAX_TOKENS` | Não | Limite de tokens da resposta (inteiro > 0). | portal usa o próprio limite |
 
 ## Falhas tratadas e suas mensagens
 
@@ -118,7 +120,7 @@ sem traceback. A coluna "reenvio" indica se o programa tenta de novo automaticam
 | Categoria | Quando acontece | Mensagem exibida | Reenvio? |
 | --- | --- | --- | --- |
 | `entrada-vazia` | Nenhum texto enviado no stdin (só espaços/quebras). | `Nenhum ingrediente foi enviado. Digite o texto do rótulo.` | Não |
-| `config-invalida` | Variável obrigatória ausente, `LLM_BASE_URL` sem `http(s)://`, ou timeout/tentativas que não são inteiro > 0. | Cita a variável, ex.: `variável de ambiente obrigatória ausente: LLM_MODEL`. | Não |
+| `config-invalida` | Variável obrigatória ausente, `LLM_BASE_URL` sem `http(s)://`, timeout/tentativas que não são inteiro > 0, ou temperatura fora de 0–2 / max_tokens que não é inteiro > 0. | Cita a variável, ex.: `variável de ambiente obrigatória ausente: LLM_MODEL`. | Não |
 | `credencial-invalida` | Portal responde 401/403. | `O portal recusou a credencial. Confira LLM_API_KEY no seu ambiente.` | Não |
 | `timeout` | Portal demora além de `LLM_TIMEOUT_SEGUNDOS` em todas as tentativas. | `O portal demorou demais para responder. Tente novamente. (tentativas esgotadas: N)` | Sim |
 | `indisponivel` | Falha de conexão, 429 ou 5xx em todas as tentativas. | `Não foi possível falar com o portal. Tente novamente em instantes. (tentativas esgotadas: N)` | Sim |

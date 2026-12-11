@@ -1,17 +1,19 @@
-"""Fluxo mínimo ponta a ponta: montar mensagens → chamar LLM → validar (UC-001).
+"""Fluxo ponta a ponta: montar mensagens → chamar LLM → validar (UC-001, UC-003).
 
 `analise.py` é o único módulo que importa `openai`. O cliente usa `max_retries=0`:
-quem decide reenviar é o projeto, no UC-003. Nenhuma função aqui imprime nada —
-só `__main__.main` escreve em stdout/stderr.
+quem decide reenviar é `analisar` (UC-003), nunca a biblioteca. Nenhuma função aqui
+imprime nada — só `__main__.main` escreve em stdout/stderr.
 """
 from openai import (
     APIConnectionError,
+    APIStatusError,
+    APITimeoutError,
     AuthenticationError,
     OpenAI,
     PermissionDeniedError,
 )
 
-from .config import TIMEOUT_SEGUNDOS, ConfigLLM
+from .config import ConfigLLM
 from .contrato import STATUS_VALIDOS, ErroAnalise, validar_resposta
 
 
@@ -55,27 +57,73 @@ def chamar_llm(config: ConfigLLM, mensagens: list[dict]) -> str:
     cliente = OpenAI(
         base_url=config.base_url,
         api_key=config.chave,
-        timeout=TIMEOUT_SEGUNDOS,
+        timeout=config.timeout_segundos,
         max_retries=0,
     )
     try:
         resposta = cliente.chat.completions.create(model=config.modelo, messages=mensagens)
+    except APITimeoutError:
+        raise ErroAnalise(
+            "timeout", "O portal demorou demais para responder. Tente novamente."
+        ) from None
     except (AuthenticationError, PermissionDeniedError):
         raise ErroAnalise(
             "credencial-invalida",
             "O portal recusou a credencial. Confira LLM_API_KEY no seu ambiente.",
         ) from None
+    except APIStatusError as erro:
+        # 429 e 5xx são falhas previsíveis de comunicação; outros 4xx (ex.: modelo
+        # inexistente) não têm tradução definida na spec — mensagem própria, sem reenvio.
+        if erro.status_code == 429 or erro.status_code >= 500:
+            raise ErroAnalise(
+                "indisponivel", "Não foi possível falar com o portal. Tente novamente em instantes."
+            ) from None
+        raise ErroAnalise(
+            "config-invalida",
+            f"O portal recusou a solicitação (HTTP {erro.status_code}). Confira LLM_MODEL e LLM_BASE_URL.",
+        ) from None
     except APIConnectionError:
-        # Cobre também APITimeoutError (subclasse): UC-003 separa as duas categorias.
         raise ErroAnalise(
             "indisponivel",
             "Não foi possível falar com o portal. Tente novamente em instantes.",
+        ) from None
+    except Exception:
+        # Falha inesperada da biblioteca nunca vira traceback no terminal: cai na
+        # categoria de comunicação, que a política de reenvio de `analisar` trata.
+        raise ErroAnalise(
+            "indisponivel", "Não foi possível falar com o portal. Tente novamente em instantes."
         ) from None
     conteudo = resposta.choices[0].message.content if resposta.choices else None
     return conteudo or ""
 
 
+# Categorias que valem uma nova tentativa da mesma solicitação (UC-003).
+_CATEGORIAS_REENVIAVEIS = ("timeout", "indisponivel", "resposta-invalida")
+
+
 def analisar(texto: str, config: ConfigLLM, chamar=chamar_llm) -> dict:
-    """Montar → chamar → validar. Uma tentativa nesta fase (reenvio chega no UC-003)."""
-    corpo = chamar(config, montar_mensagens(texto))
-    return validar_resposta(corpo)
+    """Bloquear entrada vazia → montar → chamar → validar, repetindo até o limite.
+
+    Único dono da política de reenvio: repete a mesma solicitação para `timeout`,
+    `indisponivel` e `resposta-invalida`; `entrada-vazia`, `config-invalida` e
+    `credencial-invalida` nunca são reenviadas. Reenvio imediato, sem espera.
+    Esgotadas as tentativas, levanta o último erro dizendo que elas acabaram.
+    """
+    if not texto.strip():
+        raise ErroAnalise(
+            "entrada-vazia", "Nenhum ingrediente foi enviado. Digite o texto do rótulo."
+        )
+    mensagens = montar_mensagens(texto)
+    ultimo_erro: ErroAnalise | None = None
+    for _ in range(config.max_tentativas):
+        try:
+            corpo = chamar(config, mensagens)
+            return validar_resposta(corpo)
+        except ErroAnalise as erro:
+            if erro.categoria not in _CATEGORIAS_REENVIAVEIS:
+                raise
+            ultimo_erro = erro
+    raise ErroAnalise(
+        ultimo_erro.categoria,
+        f"{ultimo_erro.mensagem} (tentativas esgotadas: {config.max_tentativas})",
+    ) from None

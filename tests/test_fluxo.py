@@ -1,4 +1,4 @@
-"""Testes de comportamento do fluxo mínimo (UC-002), offline e sem chamada real ao LLM.
+"""Testes de comportamento do fluxo (UC-002, UC-003), offline e sem chamada real ao LLM.
 
 Cada teste simula a dependência (variáveis de ambiente, cliente OpenAI falso,
 função `chamar` falsa, stdin falso) e observa o resultado — nunca inspeciona o código.
@@ -13,19 +13,29 @@ import httpx2
 import pytest
 from openai import (
     APIConnectionError,
+    APIStatusError,
     APITimeoutError,
     AuthenticationError,
+    InternalServerError,
     PermissionDeniedError,
+    RateLimitError,
 )
 
 from analisador_rotulos import __main__
 from analisador_rotulos.analise import analisar, chamar_llm, montar_mensagens
-from analisador_rotulos.config import CHAVE_PLACEHOLDER, ConfigLLM, carregar_config
+from analisador_rotulos.config import (
+    CHAVE_PLACEHOLDER,
+    PADRAO_MAX_TENTATIVAS,
+    PADRAO_TIMEOUT_SEGUNDOS,
+    ConfigLLM,
+    carregar_config,
+)
 from analisador_rotulos.contrato import ErroAnalise
 
 VARIAVEIS = ("LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY")
 # Só as duas primeiras são obrigatórias: a chave tem placeholder (servidor não valida).
 VARIAVEIS_OBRIGATORIAS = ("LLM_BASE_URL", "LLM_MODEL")
+VARIAVEIS_TODAS = VARIAVEIS + ("LLM_TIMEOUT_SEGUNDOS", "LLM_MAX_TENTATIVAS")
 
 
 def _resposta_json() -> str:
@@ -83,7 +93,7 @@ def test_repr_da_config_nao_contem_a_chave(monkeypatch):
 @pytest.mark.parametrize("ausente", VARIAVEIS_OBRIGATORIAS)
 def test_variavel_obrigatoria_ausente_erro_cita_o_nome(ausente, monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)  # sem .env local para interferir
-    for nome in VARIAVEIS:
+    for nome in VARIAVEIS_TODAS:
         monkeypatch.delenv(nome, raising=False)
     monkeypatch.setenv("LLM_BASE_URL", "https://portal.example/v1")
     monkeypatch.setenv("LLM_MODEL", "modelo")
@@ -97,13 +107,76 @@ def test_variavel_obrigatoria_ausente_erro_cita_o_nome(ausente, monkeypatch, tmp
 def test_chave_ausente_vira_placeholder_sem_erro(monkeypatch, tmp_path):
     """O portal interno não valida credencial: sem LLM_API_KEY o fluxo continua."""
     monkeypatch.chdir(tmp_path)
-    for nome in VARIAVEIS:
+    for nome in VARIAVEIS_TODAS:
         monkeypatch.delenv(nome, raising=False)
     monkeypatch.setenv("LLM_BASE_URL", "https://portal.example/v1")
     monkeypatch.setenv("LLM_MODEL", "modelo")
     config = carregar_config()
     assert config.chave == CHAVE_PLACEHOLDER
     assert CHAVE_PLACEHOLDER not in repr(config)  # repr continua seguro
+
+
+# ---------- UC-003: validação de configuração ----------
+
+
+@pytest.mark.parametrize(
+    ("nome", "valor"),
+    [
+        pytest.param("LLM_TIMEOUT_SEGUNDOS", "abc", id="timeout-nao-numerico"),
+        pytest.param("LLM_TIMEOUT_SEGUNDOS", "0", id="timeout-zero"),
+        pytest.param("LLM_TIMEOUT_SEGUNDOS", "-5", id="timeout-negativo"),
+        pytest.param("LLM_MAX_TENTATIVAS", "muitas", id="tentativas-nao-numerico"),
+        pytest.param("LLM_MAX_TENTATIVAS", "0", id="tentativas-zero"),
+        pytest.param("LLM_MAX_TENTATIVAS", "-1", id="tentativas-negativo"),
+    ],
+)
+def test_parametro_numericos_invalidos_erro_cita_a_variavel(nome, valor, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    for variavel in VARIAVEIS_TODAS:
+        monkeypatch.delenv(variavel, raising=False)
+    monkeypatch.setenv("LLM_BASE_URL", "https://portal.example/v1")
+    monkeypatch.setenv("LLM_MODEL", "modelo")
+    monkeypatch.setenv(nome, valor)
+    with pytest.raises(ErroAnalise) as info:
+        carregar_config()
+    assert info.value.categoria == "config-invalida"
+    assert nome in info.value.mensagem
+
+
+def test_base_url_sem_esquema_e_config_invalida(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    for variavel in VARIAVEIS_TODAS:
+        monkeypatch.delenv(variavel, raising=False)
+    monkeypatch.setenv("LLM_BASE_URL", "portal.example/v1")
+    monkeypatch.setenv("LLM_MODEL", "modelo")
+    with pytest.raises(ErroAnalise) as info:
+        carregar_config()
+    assert info.value.categoria == "config-invalida"
+    assert "LLM_BASE_URL" in info.value.mensagem
+
+
+def test_parametros_de_env_validos_entram_na_config(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    for variavel in VARIAVEIS_TODAS:
+        monkeypatch.delenv(variavel, raising=False)
+    monkeypatch.setenv("LLM_BASE_URL", "https://portal.example/v1")
+    monkeypatch.setenv("LLM_MODEL", "modelo")
+    monkeypatch.setenv("LLM_TIMEOUT_SEGUNDOS", "30")
+    monkeypatch.setenv("LLM_MAX_TENTATIVAS", "2")
+    config = carregar_config()
+    assert config.timeout_segundos == 30
+    assert config.max_tentativas == 2
+
+
+def test_sem_parametros_opcionais_config_usa_padroes(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    for variavel in VARIAVEIS_TODAS:
+        monkeypatch.delenv(variavel, raising=False)
+    monkeypatch.setenv("LLM_BASE_URL", "https://portal.example/v1")
+    monkeypatch.setenv("LLM_MODEL", "modelo")
+    config = carregar_config()
+    assert config.timeout_segundos == PADRAO_TIMEOUT_SEGUNDOS
+    assert config.max_tentativas == PADRAO_MAX_TENTATIVAS
 
 
 # ---------- montar_mensagens ----------
@@ -208,8 +281,23 @@ def _resposta_http(status):
 @pytest.mark.parametrize(
     ("erro", "categoria"),
     [
-        pytest.param(APITimeoutError(request=_request_falsa()), "indisponivel", id="timeout"),
+        pytest.param(APITimeoutError(request=_request_falsa()), "timeout", id="timeout"),
         pytest.param(APIConnectionError(request=_request_falsa()), "indisponivel", id="conexao"),
+        pytest.param(
+            RateLimitError("muitas chamadas", response=_resposta_http(429), body=None),
+            "indisponivel",
+            id="429",
+        ),
+        pytest.param(
+            InternalServerError("caiu", response=_resposta_http(503), body=None),
+            "indisponivel",
+            id="5xx",
+        ),
+        pytest.param(
+            APIStatusError("não encontrado", response=_resposta_http(404), body=None),
+            "config-invalida",
+            id="outro-4xx",
+        ),
         pytest.param(
             AuthenticationError("sem acesso", response=_resposta_http(401), body=None),
             "credencial-invalida",
@@ -231,6 +319,15 @@ def test_chamar_llm_traduz_excecao_da_openai_para_erro_analise(monkeypatch, erro
     assert "chave-secreta" not in info.value.mensagem  # credencial nunca vaza na mensagem
 
 
+def test_chamar_llm_usa_timeout_da_config(monkeypatch):
+    falso = _ClienteFalso(choices=[_choice(_resposta_json())])
+    monkeypatch.setattr("analisador_rotulos.analise.OpenAI", falso)
+    config = ConfigLLM(base_url="b", modelo="m", chave="k", timeout_segundos=7)
+    chamar_llm(config, montar_mensagens("leite"))
+    construcao = falso.chamadas[0]  # a primeira chamada falsa é o construtor OpenAI(...)
+    assert construcao["timeout"] == 7
+
+
 # ---------- analisar ----------
 
 
@@ -249,6 +346,122 @@ def test_analisar_com_resposta_invalida_levanta_erro_sem_imprimir(capsys):
     assert info.value.categoria == "resposta-invalida"
     capturado = capsys.readouterr()
     assert capturado.out == "" and capturado.err == ""
+
+
+# ---------- UC-003: entrada vazia e política de reenvio em analisar ----------
+
+
+def _config_tentativas(n):
+    return ConfigLLM(base_url="b", modelo="m", chave="k", max_tentativas=n)
+
+
+@pytest.mark.parametrize("texto", ["", "   ", "\n \t\r\n"])
+def test_entrada_vazia_bloqueia_antes_de_chamar(texto, capsys):
+    chamadas = []
+
+    def chamar_falso(config, mensagens):
+        chamadas.append(mensagens)
+        return _resposta_json()
+
+    with pytest.raises(ErroAnalise) as info:
+        analisar(texto, _config_tentativas(3), chamar=chamar_falso)
+    assert info.value.categoria == "entrada-vazia"
+    assert len(chamadas) == 0  # o LLM nunca foi chamado
+    capturado = capsys.readouterr()
+    assert capturado.out == "" and capturado.err == ""
+
+
+def test_timeout_esgotado_exatamente_limite_chamadas_e_avisa_esgotado():
+    chamadas = []
+
+    def chamar_sempre_timeout(config, mensagens):
+        chamadas.append(mensagens)
+        raise ErroAnalise("timeout", "O portal demorou demais para responder. Tente novamente.")
+
+    with pytest.raises(ErroAnalise) as info:
+        analisar("leite", _config_tentativas(3), chamar=chamar_sempre_timeout)
+    assert len(chamadas) == 3
+    assert info.value.categoria == "timeout"
+    assert "tentativas esgotadas" in info.value.mensagem
+
+
+def test_indisponivel_esgotado_limite_chamadas_e_categoria_preservada():
+    contagem = []
+
+    def chamar_sempre_indisponivel(config, mensagens):
+        contagem.append(1)
+        raise ErroAnalise("indisponivel", "portal fora do ar")
+
+    with pytest.raises(ErroAnalise) as info:
+        analisar("leite", _config_tentativas(2), chamar=chamar_sempre_indisponivel)
+    assert len(contagem) == 2
+    assert info.value.categoria == "indisponivel"
+    assert "tentativas esgotadas" in info.value.mensagem
+
+
+def test_resposta_invalida_esgotada_limite_chamadas():
+    contagem = []
+
+    def chamar_sempre_invalida(config, mensagens):
+        contagem.append(1)
+        return "prosa em vez de json"
+
+    with pytest.raises(ErroAnalise) as info:
+        analisar("leite", _config_tentativas(3), chamar=chamar_sempre_invalida)
+    assert len(contagem) == 3
+    assert info.value.categoria == "resposta-invalida"
+    assert "tentativas esgotadas" in info.value.mensagem
+
+
+def test_primeira_resposta_invalida_segunda_valida_sucesso_na_segunda_chamada():
+    respostas = iter(["não é json", _resposta_json()])
+    contagem = []
+
+    def chamar_invalida_depois_valida(config, mensagens):
+        contagem.append(1)
+        return next(respostas)
+
+    resultado = analisar("leite", _config_tentativas(3), chamar=chamar_invalida_depois_valida)
+    assert len(contagem) == 2
+    assert resultado["ingredientes"][0]["status"] == "RESTRITO"
+
+
+@pytest.mark.parametrize("categoria", ["entrada-vazia", "config-invalida", "credencial-invalida"])
+def test_categorias_nao_reenviaveis_param_apos_uma_chamada(categoria):
+    contagem = []
+
+    def chamar_que_falha(config, mensagens):
+        contagem.append(1)
+        raise ErroAnalise(categoria, "falha que não se repete")
+
+    with pytest.raises(ErroAnalise) as info:
+        analisar("leite", _config_tentativas(3), chamar=chamar_que_falha)
+    assert len(contagem) == 1
+    assert info.value.categoria == categoria
+    assert "tentativas esgotadas" not in info.value.mensagem
+
+
+def test_mensagens_de_reenvio_sao_identicas_mesma_solicitacao():
+    mensagens_vistas = []
+
+    def registrar(config, mensagens):
+        mensagens_vistas.append(mensagens)
+        raise ErroAnalise("timeout", "demorou")
+
+    with pytest.raises(ErroAnalise):
+        analisar("leite, sal", _config_tentativas(2), chamar=registrar)
+    assert len(mensagens_vistas) == 2
+    assert mensagens_vistas[0] == mensagens_vistas[1]
+
+
+def test_erro_esgotado_nunca_contem_a_chave():
+    def chamar_timeout(config, mensagens):
+        raise ErroAnalise("timeout", "demorou")
+
+    config = ConfigLLM(base_url="b", modelo="m", chave="chave-secreta", max_tentativas=2)
+    with pytest.raises(ErroAnalise) as info:
+        analisar("leite", config, chamar=chamar_timeout)
+    assert "chave-secreta" not in info.value.mensagem
 
 
 # ---------- main ----------
@@ -273,3 +486,55 @@ def test_main_em_falha_stdout_vazio_stderr_com_mensagem_saida_um(monkeypatch, ca
     assert capturado.out == ""
     assert "mensagem amigável" in capturado.err
     assert "Traceback" not in capturado.err
+
+
+# ---------- UC-003: main para cada categoria de falha ----------
+
+
+@pytest.mark.parametrize(
+    ("categoria", "mensagem"),
+    [
+        ("entrada-vazia", "Nenhum ingrediente foi enviado."),
+        ("config-invalida", "LLM_BASE_URL deve começar com http:// ou https://"),
+        ("credencial-invalida", "O portal recusou a credencial."),
+        ("timeout", "O portal demorou demais (tentativas esgotadas: 3)."),
+        ("indisponivel", "Não foi possível falar com o portal (tentativas esgotadas: 3)."),
+        ("resposta-invalida", "JSON malformado (tentativas esgotadas: 3)."),
+    ],
+)
+def test_main_cada_categoria_stderr_mensagem_stdout_vazio_saida_um(
+    categoria, mensagem, monkeypatch, capsys
+):
+    monkeypatch.setattr(sys, "stdin", io.StringIO("leite"))
+    monkeypatch.setattr(
+        __main__, "analisar",
+        lambda texto, cfg: (_ for _ in ()).throw(ErroAnalise(categoria, mensagem)),
+    )
+    assert __main__.main() == 1
+    capturado = capsys.readouterr()
+    assert capturado.out == ""
+    assert mensagem in capturado.err
+    assert "Traceback" not in capturado.err
+
+
+def test_main_entrada_vazia_saida_um_sem_chamada_e_sem_traceback(monkeypatch, capsys):
+    """Entrada só com espaços: mensagem clara no stderr, stdout vazio, saída 1."""
+    monkeypatch.setattr(sys, "stdin", io.StringIO("   \n\t "))
+    config = ConfigLLM(base_url="b", modelo="m", chave="k")
+    chamadas = []
+
+    def chamar_proibido(config_, mensagens):
+        chamadas.append(1)
+        raise AssertionError("entrada vazia nunca pode chegar ao LLM")
+
+    def analisar_real(texto, cfg):
+        return analisar(texto, cfg, chamar=chamar_proibido)
+
+    monkeypatch.setattr(__main__, "carregar_config", lambda: config)
+    monkeypatch.setattr(__main__, "analisar", analisar_real)
+    assert __main__.main() == 1
+    capturado = capsys.readouterr()
+    assert capturado.out == ""
+    assert "entrada" in capturado.err.lower() or "ingrediente" in capturado.err.lower()
+    assert "Traceback" not in capturado.err
+    assert len(chamadas) == 0

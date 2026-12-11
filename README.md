@@ -12,10 +12,10 @@ devolve, usando um único LLM:
 
 ## Situação
 
-UC-003 implementado: o fluxo funciona ponta a ponta (`stdin → LLM → JSON validado`) e trata as
-falhas previsíveis com mensagem clara no stderr, sem traceback. As instruções de instalação,
-configuração e execução estão abaixo; os exemplos de entrada e saída foram capturados de uma
-execução real contra o portal.
+UC-004 implementado: além do fluxo ponta a ponta (`stdin → LLM → JSON validado`) com as falhas
+previsíveis tratadas em mensagem clara no stderr (sem traceback), o projeto agora é entregável a
+terceiros — instruções de instalação, configuração e execução abaixo; os exemplos de entrada e
+saída foram capturados de uma execução real contra o portal.
 
 Para rodar os testes localmente:
 

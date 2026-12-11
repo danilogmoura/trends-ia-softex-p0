@@ -146,7 +146,9 @@ comerciais/monetização.
   `LLM_API_KEY` é opcional (a lib `openai` exige um valor não vazio só para construir o
   cliente, então o guardião de config injeta o placeholder `not-needed` quando ausente —
   validado contra o servidor em 2026-12-10); a primeira chamada pode ser lenta (timeout
-  generoso por padrão).
+  generoso por padrão). O servidor tem raciocínio ("thinking") ligado por padrão; `chamar_llm`
+  o desliga com `enable_thinking=False` fixo (medição 2026-12-11: ~2,4s → ~1,0s), que vira
+  variável de ambiente só se surgir segundo uso comprovado.
 - **Casca HTTP mínima (último UC do Avancado)** — mesma função core, mesmo JSON, zero lógica
   nova. **Origem do requisito:** o enunciado do P0 lista "aplicação web" como fora do escopo
   obrigatório; a casca existe porque o container do portal é fechado (só acesso web por host +

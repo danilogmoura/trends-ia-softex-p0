@@ -1,7 +1,9 @@
-# Dependências do analisador de rótulos (Python 3.12).
-# UC-001 usa apenas a biblioteca padrão; as demais preparam o fluxo dos próximos UCs.
-openai>=1.40
-python-dotenv>=1.0
+# Dependências do analisador de rótulos, com versões fixas (UC-007): reproduzir
+# o ambiente é instalar exatamente estas versões. As transitivas (httpx, pydantic
+# e outras) vêm com a openai e não precisam ser declaradas.
+# Python usado na validação em ambiente limpo: 3.14 (o projeto mira 3.12+).
+openai==3.66.0
+python-dotenv==1.2.4
 
 # Desenvolvimento / testes
-pytest>=8.0
+pytest==9.2.0

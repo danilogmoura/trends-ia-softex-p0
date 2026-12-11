@@ -19,12 +19,20 @@ início com o tamanho da entrada, cada tentativa, a categoria de cada falha e o 
 duração. Nenhum log contém a chave, o texto dos ingredientes ou a resposta bruta do modelo; o
 `stdout` continua reservado ao JSON validado.
 
-Para rodar os testes localmente:
+Para rodar os testes localmente (**não precisa de `.env` nem de rede** — ver
+[Testes sem chamada real](#testes-sem-chamada-real)):
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m pytest tests/
 ```
+
+## Ambiente e versões
+
+- **Python:** 3.12 ou mais novo (validado em ambiente limpo com Python 3.14).
+- **Bibliotecas:** exatamente as versões fixadas em [requirements.txt](requirements.txt) —
+  `openai==3.66.0`, `python-dotenv==1.2.4`, `pytest==9.2.0`. As demais dependências são
+  transitivas da `openai` e vêm junto no `pip install`.
 
 ## Como rodar (passo a passo)
 
@@ -131,6 +139,63 @@ sem traceback. A coluna "reenvio" indica se o programa tenta de novo automaticam
 | `timeout` | Portal demora além de `LLM_TIMEOUT_SEGUNDOS` em todas as tentativas. | `O portal demorou demais para responder. Tente novamente. (tentativas esgotadas: N)` | Sim |
 | `indisponivel` | Falha de conexão, 429 ou 5xx em todas as tentativas. | `Não foi possível falar com o portal. Tente novamente em instantes. (tentativas esgotadas: N)` | Sim |
 | `resposta-invalida` | Resposta do LLM fora do contrato em todas as tentativas. | Motivo da validação, ex.: `JSON malformado ... (tentativas esgotadas: N)` | Sim |
+
+## Testes sem chamada real
+
+Toda a suíte roda **offline**: nenhum teste chama o LLM do portal. As dependências são sempre
+simuladas — `chamar` falso, cliente OpenAI falso, stdin falso e variáveis de ambiente controladas
+pelo pytest (`monkeypatch`).
+
+O isolamento é garantido por `tests/conftest.py`, uma fixture automática (executa antes de cada
+teste) que:
+
+1. remove do processo todas as variáveis `LLM_*` do ambiente de quem roda;
+2. aponta a busca de `.env` para um diretório vazio, impedindo a leitura do `.env` local.
+
+Prova disso: com um `.env` de valores falsos na raiz do repositório, `pytest` passa inteiro, e o
+teste `test_variavel_obrigatoria_ausente_erro_cita_o_nome` confirma que `carregar_config()` sem
+variáveis definidas falha citando a variável ausente — ou seja, os valores do `.env` da raiz não
+foram lidos. O teste `test_isolamento_config_real_falha_antes_de_qualquer_chamada` fecha o ciclo:
+ele exige que `carregar_config()` **falhe** mesmo com um `.env` real e funcional na raiz — se a
+fixture for apagada, ele falha (verificado por mutação em 2026-12-11).
+
+```bash
+.venv/bin/python -m pytest tests/   # verde sem .env, sem credencial, sem rede
+```
+
+## Validação em ambiente limpo (UC-007)
+
+Executada em 2026-12-11 num diretório novo, **sem `.env`**, seguindo só este README:
+
+1. Copia do repositório sem `.env`, sem `.venv` e sem `scripts` locais (equivale a um
+   `git clone` da branch).
+2. Venv nova com Python 3.14 + `pip install -r requirements.txt` — instala exatamente as
+   versões fixadas acima.
+3. `python -m pytest tests/` — **103 testes passaram e 1 pulou** (o que verifica o `.env`
+   no Git precisa de `git`, ausente nesse container), sem `.env`, sem credencial e sem
+   nenhuma chamada de rede ao portal. No diretório de trabalho, com `.env` real na raiz, a
+   suíte completa tem 104 verdes (o teste de isolamento só é coletado quando há arquivo).
+4. Com variáveis `LLM_*` falsas exportadas no shell, a suíte continua verde — prova de que
+   os testes não leem o ambiente de quem roda.
+5. Com um `.env` de valores falsos na raiz, a suíte continua verde — os testes ignoram o
+   arquivo (critério de aceite 1).
+6. Fluxo real pelo caminho do README (`echo ... | python -m analisador_rotulos`) com config
+   apontando para um endereço sem servidor: falha previsível tratada em mensagem clara no
+   stderr, código de saída `1`, stdout vazio — o pipeline ponta a ponta funciona no ambiente
+   limpo. A chamada bem-sucedida ao portal real foi revalidada na mesma data (2026-12-11):
+   entrada de exemplo → JSON validado no stdout (3 ingredientes com status explícito, aditivo
+   decodificado, disclaimer presente), logs no stderr, exit `0` — capturada em
+   `/tmp/uc007_ok.json` na máquina de validação.
+
+- **O que deu errado:** nada bloqueou instalação nem suíte. Dois achados durante a validação:
+  (a) o comando de teste do README usa `.venv/bin/python`, caminho de Linux/macOS; no Windows
+  é `.venv\Scripts\python.exe` (já anotado no passo a passo); (b) seis testes antigos de `main`
+  passavam lendo o `.env` real de quem executa — dependência externa que violava a fronteira de
+  isolamento deste UC.
+- **O que foi corrigido:** esses seis testes agora simulam a config explicitamente
+  (`monkeypatch.setattr(__main__, "carregar_config", ...)`), como os demais testes de `main`
+  já faziam; `requirements.txt` passou de faixas (`>=`) para versões fixas (`==`) para tornar a
+  instalação reproduzível; e a fixture de `tests/conftest.py` garante o isolamento em todos.
 
 ## Como o projeto é organizado
 

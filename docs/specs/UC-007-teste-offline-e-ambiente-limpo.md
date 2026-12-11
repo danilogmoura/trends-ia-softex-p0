@@ -7,7 +7,7 @@
 | Layer | Entrega |
 | Nivel | Avancado |
 | Depends On | [UC-005, UC-006] |
-| Status | PENDING |
+| Status | COMPLETED |
 
 ## Actors
 

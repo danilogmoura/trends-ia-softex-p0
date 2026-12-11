@@ -28,6 +28,7 @@ from analisador_rotulos.analise import analisar, chamar_llm, montar_mensagens
 from analisador_rotulos.config import (
     CHAVE_PLACEHOLDER,
     PADRAO_MAX_TENTATIVAS,
+    PADRAO_TEMPERATURE,
     PADRAO_TIMEOUT_SEGUNDOS,
     VARIAVEIS_CONFIG,
     ConfigLLM,
@@ -180,6 +181,57 @@ def test_sem_parametros_opcionais_config_usa_padroes(monkeypatch, tmp_path):
     config = carregar_config()
     assert config.timeout_segundos == PADRAO_TIMEOUT_SEGUNDOS
     assert config.max_tentativas == PADRAO_MAX_TENTATIVAS
+
+
+# ---------- UC-005: parâmetros de geração por ambiente ----------
+
+
+@pytest.mark.parametrize(
+    ("nome", "valor"),
+    [
+        pytest.param("LLM_TEMPERATURE", "abc", id="temperatura-nao-numerica"),
+        pytest.param("LLM_TEMPERATURE", "-0.1", id="temperatura-negativa"),
+        pytest.param("LLM_TEMPERATURE", "5", id="temperatura-acima-de-2"),
+        pytest.param("LLM_MAX_TOKENS", "muitos", id="max-tokens-nao-numerico"),
+        pytest.param("LLM_MAX_TOKENS", "0", id="max-tokens-zero"),
+        pytest.param("LLM_MAX_TOKENS", "-3", id="max-tokens-negativo"),
+    ],
+)
+def test_parametros_de_geracao_invalidos_erro_cita_a_variavel(nome, valor, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    for variavel in VARIAVEIS_TODAS:
+        monkeypatch.delenv(variavel, raising=False)
+    monkeypatch.setenv("LLM_BASE_URL", "https://portal.example/v1")
+    monkeypatch.setenv("LLM_MODEL", "modelo")
+    monkeypatch.setenv(nome, valor)
+    with pytest.raises(ErroAnalise) as info:
+        carregar_config()
+    assert info.value.categoria == "config-invalida"
+    assert nome in info.value.mensagem
+
+
+def test_parametros_de_geracao_validos_entram_na_config(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    for variavel in VARIAVEIS_TODAS:
+        monkeypatch.delenv(variavel, raising=False)
+    monkeypatch.setenv("LLM_BASE_URL", "https://portal.example/v1")
+    monkeypatch.setenv("LLM_MODEL", "modelo")
+    monkeypatch.setenv("LLM_TEMPERATURE", "0.7")
+    monkeypatch.setenv("LLM_MAX_TOKENS", "800")
+    config = carregar_config()
+    assert config.temperature == 0.7
+    assert config.max_tokens == 800
+
+
+def test_sem_parametros_de_geracao_config_usa_padroes(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    for variavel in VARIAVEIS_TODAS:
+        monkeypatch.delenv(variavel, raising=False)
+    monkeypatch.setenv("LLM_BASE_URL", "https://portal.example/v1")
+    monkeypatch.setenv("LLM_MODEL", "modelo")
+    config = carregar_config()
+    assert config.temperature == PADRAO_TEMPERATURE
+    assert config.max_tokens is None  # ausente = portal usa o próprio limite
 
 
 # ---------- montar_mensagens ----------
@@ -339,6 +391,51 @@ def test_chamar_llm_usa_timeout_da_config(monkeypatch):
     chamar_llm(config, montar_mensagens("leite"))
     construcao = falso.chamadas[0]  # a primeira chamada falsa é o construtor OpenAI(...)
     assert construcao["timeout"] == 7
+
+
+# ---------- UC-005: chamar_llm envia os parâmetros de geração ----------
+
+
+def test_chamar_llm_envia_temperatura_e_max_tokens_exatos(monkeypatch):
+    falso = _ClienteFalso(choices=[_choice(_resposta_json())])
+    monkeypatch.setattr("analisador_rotulos.analise.OpenAI", falso)
+    config = ConfigLLM(base_url="b", modelo="m", chave="k", temperature=0.7, max_tokens=800)
+    chamar_llm(config, montar_mensagens("leite"))
+    chamada = falso.chamadas[-1]  # a última é o create(): a chamada de rede
+    assert chamada["temperature"] == 0.7
+    assert chamada["max_tokens"] == 800
+
+
+def test_chamar_llm_sem_max_tokens_na_config_omite_o_limite(monkeypatch):
+    """max_tokens ausente (None) chega como None à SDK, que trata como sem limite."""
+    falso = _ClienteFalso(choices=[_choice(_resposta_json())])
+    monkeypatch.setattr("analisador_rotulos.analise.OpenAI", falso)
+    config = ConfigLLM(base_url="b", modelo="m", chave="k")
+    chamar_llm(config, montar_mensagens("leite"))
+    chamada = falso.chamadas[-1]
+    assert chamada["temperature"] == PADRAO_TEMPERATURE
+    assert chamada["max_tokens"] is None
+
+
+def test_main_temperatura_invalida_falha_na_config_sem_chamar_llm(monkeypatch, capsys, tmp_path):
+    """Prova da AC "zero chamadas": config inválida aborta antes de qualquer chamada ao LLM."""
+    monkeypatch.chdir(tmp_path)
+    for variavel in VARIAVEIS_TODAS:
+        monkeypatch.delenv(variavel, raising=False)
+    monkeypatch.setenv("LLM_BASE_URL", "https://portal.example/v1")
+    monkeypatch.setenv("LLM_MODEL", "modelo")
+    monkeypatch.setenv("LLM_TEMPERATURE", "5")
+    monkeypatch.setattr(sys, "stdin", io.StringIO("leite"))
+
+    def chamar_proibido(config_, mensagens):
+        raise AssertionError("config inválida nunca pode chegar ao LLM")
+
+    monkeypatch.setattr(__main__, "analisar", lambda texto, cfg: analisar(texto, cfg, chamar=chamar_proibido))
+    assert __main__.main() == 1
+    capturado = capsys.readouterr()
+    assert capturado.out == ""
+    assert "LLM_TEMPERATURE" in capturado.err
+    assert "Traceback" not in capturado.err
 
 
 # ---------- analisar ----------

@@ -63,10 +63,14 @@ def chamar_llm(config: ConfigLLM, mensagens: list[dict]) -> str:
     try:
         # shortcut: o portal liga o raciocínio ("thinking") por padrão; desligar aqui
         # é fixo (medição 2026-12-11: ~2,4s → ~1,0s sem perda na análise validada).
-        # Vira variável de ambiente só se surgir segundo uso comprovado (régua AGENTS.md).
+        # Este mecanismo (enable_thinking no corpo) vale só para o backend atual; no
+        # servidor-alvo Ollama/Qwen3.5 ele é ignorado e o thinking volta ON (probe-llm:
+        # ~105s no cold start). Controle ali é outro — resolver no teste do UC-007.
         resposta = cliente.chat.completions.create(
             model=config.modelo,
             messages=mensagens,
+            temperature=config.temperature,
+            max_tokens=config.max_tokens,
             extra_body={"enable_thinking": False},
         )
     except APITimeoutError:

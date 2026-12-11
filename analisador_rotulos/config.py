@@ -16,6 +16,11 @@ from .contrato import ErroAnalise
 PADRAO_TIMEOUT_SEGUNDOS = 120
 PADRAO_MAX_TENTATIVAS = 3
 
+# Padrões documentados (UC-005): temperatura 1.0 é o padrão da API compatível com OpenAI;
+# max_tokens ausente deixa o portal usar o próprio limite (None = não enviar o parâmetro).
+PADRAO_TEMPERATURE = 1.0
+PADRAO_MAX_TOKENS = None
+
 # O LLM do portal não valida credencial; o protocolo OpenAI só exige um valor
 # não vazio na SDK. Ambiente fechado usa o placeholder (mesma prática do simple-llm).
 CHAVE_PLACEHOLDER = "not-needed"
@@ -28,6 +33,8 @@ VARIAVEIS_CONFIG = (
     "LLM_API_KEY",
     "LLM_TIMEOUT_SEGUNDOS",
     "LLM_MAX_TENTATIVAS",
+    "LLM_TEMPERATURE",
+    "LLM_MAX_TOKENS",
 )
 
 
@@ -40,6 +47,8 @@ class ConfigLLM:
     chave: str = field(repr=False)
     timeout_segundos: int = PADRAO_TIMEOUT_SEGUNDOS
     max_tentativas: int = PADRAO_MAX_TENTATIVAS
+    temperature: float = PADRAO_TEMPERATURE
+    max_tokens: int | None = PADRAO_MAX_TOKENS
 
 
 def _exigir(nome: str) -> str:
@@ -49,8 +58,8 @@ def _exigir(nome: str) -> str:
     return valor
 
 
-def _inteiro_positivo(nome: str, padrao: int) -> int:
-    """Inteiro > 0 vindo do ambiente; ausente usa o padrão, inválido cita a variável."""
+def _inteiro_positivo(nome: str, padrao: int | None) -> int | None:
+    """Inteiro > 0 vindo do ambiente; ausente usa o padrão (pode ser None), inválido cita a variável."""
     bruto = os.environ.get(nome, "").strip()
     if not bruto:
         return padrao
@@ -68,10 +77,33 @@ def _inteiro_positivo(nome: str, padrao: int) -> int:
     return valor
 
 
+def _temperatura(nome: str, padrao: float) -> float:
+    """Número entre 0 e 2 vindo do ambiente; ausente usa o padrão, inválido cita a variável."""
+    bruto = os.environ.get(nome, "").strip()
+    if not bruto:
+        return padrao
+    try:
+        valor = float(bruto)
+    except ValueError:
+        raise ErroAnalise(
+            "config-invalida",
+            f"{nome} deve ser um número entre 0 e 2; valor recebido: {bruto}",
+        ) from None
+    if not 0 <= valor <= 2:
+        raise ErroAnalise(
+            "config-invalida", f"{nome} deve ser um número entre 0 e 2; valor recebido: {valor}"
+        )
+    return valor
+
+
 def carregar_config() -> ConfigLLM:
     """Lê as variáveis de acesso; a variável do processo vence o `.env`."""
     # `usecwd=True`: o `.env` local é sempre o do diretório de execução.
     load_dotenv(find_dotenv(usecwd=True), override=False)
+    # Os parâmetros de geração são lidos antes das URLs: um valor inválido aqui falha
+    # cedo, citando a variável, sem depender do resto da config (AC UC-005: zero chamadas).
+    temperature = _temperatura("LLM_TEMPERATURE", PADRAO_TEMPERATURE)
+    max_tokens = _inteiro_positivo("LLM_MAX_TOKENS", PADRAO_MAX_TOKENS)
     base_url = _exigir("LLM_BASE_URL")
     if not base_url.startswith(("http://", "https://")):
         raise ErroAnalise(
@@ -84,4 +116,6 @@ def carregar_config() -> ConfigLLM:
         chave=os.environ.get("LLM_API_KEY", "").strip() or CHAVE_PLACEHOLDER,
         timeout_segundos=_inteiro_positivo("LLM_TIMEOUT_SEGUNDOS", PADRAO_TIMEOUT_SEGUNDOS),
         max_tentativas=_inteiro_positivo("LLM_MAX_TENTATIVAS", PADRAO_MAX_TENTATIVAS),
+        temperature=temperature,
+        max_tokens=max_tokens,
     )

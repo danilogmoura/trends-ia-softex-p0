@@ -20,6 +20,16 @@ PADRAO_MAX_TENTATIVAS = 3
 # não vazio na SDK. Ambiente fechado usa o placeholder (mesma prática do simple-llm).
 CHAVE_PLACEHOLDER = "not-needed"
 
+# Fonte única das variáveis que `carregar_config` lê: alimenta o `.env.example`, o README
+# e o teste de consistência entre eles (UC-004). Mudou aqui, mudou nos três.
+VARIAVEIS_CONFIG = (
+    "LLM_BASE_URL",
+    "LLM_MODEL",
+    "LLM_API_KEY",
+    "LLM_TIMEOUT_SEGUNDOS",
+    "LLM_MAX_TENTATIVAS",
+)
+
 
 @dataclass
 class ConfigLLM:

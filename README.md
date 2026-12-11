@@ -12,13 +12,10 @@ devolve, usando um único LLM:
 
 ## Situação
 
-UC-002 implementado: o fluxo mínimo funciona — `echo "<ingredientes>" | python -m
-analisador_rotulos` lê o stdin, chama o LLM do portal uma vez e imprime no stdout só o JSON
-validado pelo contrato (UC-001). Configuração por variáveis de ambiente: só `LLM_BASE_URL` e
-`LLM_MODEL` são necessárias — o servidor interno não usa credencial (`LLM_API_KEY` é opcional;
-ausente, a config envia o placeholder `not-needed`, exigido apenas pela biblioteca `openai`).
-Fluxo testado offline com `pytest` e ponta a ponta contra o portal. As instruções de
-instalação, configuração e execução entram neste README no UC-004 (Entrega a terceiros).
+UC-003 implementado: o fluxo funciona ponta a ponta (`stdin → LLM → JSON validado`) e trata as
+falhas previsíveis com mensagem clara no stderr, sem traceback. As instruções de instalação,
+configuração e execução estão abaixo; os exemplos de entrada e saída foram capturados de uma
+execução real contra o portal.
 
 Para rodar os testes localmente:
 
@@ -26,6 +23,106 @@ Para rodar os testes localmente:
 python -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m pytest tests/
 ```
+
+## Como rodar (passo a passo)
+
+Pré-requisito: Python 3.12 instalado no computador.
+
+Rode todos os comandos **a partir da raiz do repositório** (a pasta que contém
+`analisador_rotulos/`), depois de clonar. Fora dela, o pacote não é encontrado. No Windows, troque
+`.venv/bin/python` por `.venv\Scripts\python.exe`.
+
+1. Criar o ambiente virtual:
+
+   ```bash
+   python -m venv .venv
+   ```
+
+2. Instalar as dependências declaradas:
+
+   ```bash
+   .venv/bin/pip install -r requirements.txt
+   ```
+
+3. Copiar o modelo de configuração e preencher com os valores do seu ambiente:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   Edite o `.env` e informe ao menos `LLM_BASE_URL` e `LLM_MODEL`. O `LLM_API_KEY` é opcional:
+   o servidor interno não valida credencial — ausente, a config envia o placeholder `not-needed`,
+   exigido apenas pela biblioteca `openai`. Nunca versione o `.env` (ele já está no `.gitignore`).
+
+4. Enviar o texto dos ingredientes pelo stdin e executar:
+
+   ```bash
+   echo "leite em pó, sal, ácido ascórbico (INS 300)" | .venv/bin/python -m analisador_rotulos
+   ```
+
+   O `stdout` traz **somente** o JSON validado pelo contrato; mensagens e erros vão para o
+   `stderr`. Use o comando acima exatamente como está, trocando só o texto entre aspas.
+
+## Exemplo real de entrada e saída
+
+Entrada usada na execução (texto de rótulo):
+
+```
+leite em pó, sal, ácido ascórbico (INS 300)
+```
+
+Saída real capturada do `stdout` (JSON validado, formatado aqui só para leitura):
+
+```json
+{
+  "ingredientes": [
+    {
+      "nome": "leite em pó",
+      "status": "RESTRITO",
+      "alerta": "Contém leite em pó, ingrediente derivado de leite; deve ser evitado por pessoas com alergia à proteína do leite, intolerância à lactose ou restrição alimentar relacionada a lácteos."
+    },
+    { "nome": "sal", "status": "LIVRE", "alerta": "" },
+    { "nome": "ácido ascórbico (INS 300)", "status": "LIVRE", "alerta": "" }
+  ],
+  "aditivos": [
+    {
+      "codigo": "INS 300",
+      "nome": "Ácido ascórbico",
+      "funcao": "Antioxidante e conservante"
+    }
+  ],
+  "disclaimer": "Esta é uma análise automática de ingredientes e aditivos informados; não substitui orientação médica ou nutricional nem a leitura do rótulo oficial do produto."
+}
+```
+
+## Variáveis de ambiente
+
+Todas são lidas por `carregar_config` (único ponto do projeto que lê o ambiente). Os nomes vêm
+de `analisador_rotulos/config.py` (`VARIAVEIS_CONFIG`); um teste garante que o `.env.example`
+lista exatamente essas variáveis.
+
+| Variável | Obrigatória? | Para que serve | Padrão se omitida |
+| --- | --- | --- | --- |
+| `LLM_BASE_URL` | Sim | Endereço da API compatível com OpenAI do portal (precisa começar com `http://` ou `https://`). | — |
+| `LLM_MODEL` | Sim | Nome do modelo a usar no portal. | — |
+| `LLM_API_KEY` | Não | Chave de acesso. O servidor interno não a valida; ausente, vai o placeholder `not-needed`. | `not-needed` |
+| `LLM_TIMEOUT_SEGUNDOS` | Não | Segundos de espera máxima por chamada ao LLM (inteiro > 0). | `120` |
+| `LLM_MAX_TENTATIVAS` | Não | Máximo de tentativas para falhas reenviáveis (inteiro > 0). | `3` |
+
+## Falhas tratadas e suas mensagens
+
+Toda falha previsível sai como mensagem legível em pt-BR no `stderr`, com código de saída `1` e
+sem traceback. A coluna "reenvio" indica se o programa tenta de novo automaticamente (até
+`LLM_MAX_TENTATIVAS`, sem espera entre tentativas).
+
+| Categoria | Quando acontece | Mensagem exibida | Reenvio? |
+| --- | --- | --- | --- |
+| `entrada-vazia` | Nenhum texto enviado no stdin (só espaços/quebras). | `Nenhum ingrediente foi enviado. Digite o texto do rótulo.` | Não |
+| `config-invalida` | Variável obrigatória ausente, `LLM_BASE_URL` sem `http(s)://`, ou timeout/tentativas que não são inteiro > 0. | Cita a variável, ex.: `variável de ambiente obrigatória ausente: LLM_MODEL`. | Não |
+| `credencial-invalida` | Portal responde 401/403. | `O portal recusou a credencial. Confira LLM_API_KEY no seu ambiente.` | Não |
+| `timeout` | Portal demora além de `LLM_TIMEOUT_SEGUNDOS` em todas as tentativas. | `O portal demorou demais para responder. Tente novamente. (tentativas esgotadas: N)` | Sim |
+| `indisponivel` | Falha de conexão, 429 ou 5xx em todas as tentativas. | `Não foi possível falar com o portal. Tente novamente em instantes. (tentativas esgotadas: N)` | Sim |
+| `resposta-invalida` | Resposta do LLM fora do contrato em todas as tentativas. | Motivo da validação, ex.: `JSON malformado ... (tentativas esgotadas: N)` | Sim |
 
 ## Como o projeto é organizado
 
@@ -35,6 +132,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
 | [docs/PRD.md](docs/PRD.md) | O que o produto faz e por quê (requisitos de negócio). |
 | [docs/specs/](docs/specs/00-DECOMPOSICAO.md) | Os 8 casos de uso, em ordem de implementação. |
 | [docs/referencias/](docs/referencias/enunciado-oficial-p0.md) | Enunciado oficial do P0 (transcrição). |
+| `analisador_rotulos/` | Código do analisador (config, contrato, análise, ponto de entrada). |
 | `.github/prompts/` | Prompts do processo: brainstorm → PRD → specs → implementação. |
 | `.github/skills/` | Como implementar (`implementacao`) e revisar (`revisao`). |
 

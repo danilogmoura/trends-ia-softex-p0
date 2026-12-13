@@ -21,3 +21,7 @@ scripts/tmp_commit_msg.txt
 # Editores / SO
 .DS_Store
 Thumbs.db
+
+# Portal (UC-008): segredos do deploy — nunca versionar nem embutir na imagem.
+.env.portal
+danilogmouragmailcom.tar

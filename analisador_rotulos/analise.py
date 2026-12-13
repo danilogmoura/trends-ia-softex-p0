@@ -12,10 +12,29 @@ from openai import (
     OpenAI,
     PermissionDeniedError,
 )
+import httpx2
 import time
 
 from .config import ConfigLLM, logger
 from .contrato import STATUS_VALIDOS, ErroAnalise, validar_resposta
+
+
+def _cliente(config: ConfigLLM) -> OpenAI:
+    """Cliente OpenAI apontando para o portal; TLS sem verificação de certificado.
+
+    A LLM interna do portal usa certificado autogerado (documentado no guia da
+    plataforma), e a verificação padrão derrubaria toda chamada com erro de handshake.
+    O tráfego continua criptografado; só não se valida a identidade do servidor —
+    aceitável no ambiente fechado e monitorado do curso (decisão 2026-12-13).
+    """
+    transporte = httpx2.Client(verify=False, timeout=config.timeout_segundos)
+    return OpenAI(
+        base_url=config.base_url,
+        api_key=config.chave,
+        timeout=config.timeout_segundos,
+        max_retries=0,
+        http_client=transporte,
+    )
 
 
 def montar_mensagens(texto: str) -> list[dict]:
@@ -55,24 +74,22 @@ def chamar_llm(config: ConfigLLM, mensagens: list[dict]) -> str:
     Traduz as exceções da `openai` para `ErroAnalise` com categoria legível — nenhuma
     exceção da biblioteca chega ao `main`. A mensagem nunca contém a chave.
     """
-    cliente = OpenAI(
-        base_url=config.base_url,
-        api_key=config.chave,
-        timeout=config.timeout_segundos,
-        max_retries=0,
-    )
+    cliente = _cliente(config)
     try:
         # shortcut: o portal liga o raciocínio ("thinking") por padrão; desligar aqui
         # é fixo (medição 2026-12-11: ~2,4s → ~1,0s sem perda na análise validada).
-        # Este mecanismo (enable_thinking no corpo) vale só para o backend atual; no
-        # servidor-alvo Ollama/Qwen3.5 ele é ignorado e o thinking volta ON (probe-llm:
-        # ~105s no cold start). Controle ali é outro — resolver no teste do UC-007.
+        # Os dois mecanismos vão juntos porque cada servidor entende só um e ignora
+        # o estranho: `enable_thinking` funciona na API cloud atual; no servidor-alvo
+        # Ollama/Qwen3.5 quem desliga é `reasoning_effort="none"` (campo da camada
+        # OpenAI; a API nativa usa `think`, não alcançável pela SDK). Medições do
+        # deploy real 2026-12-13 (porta pública): omitir o controle → 1ª análise
+        # ~223s fria / ~44s morno com thinking vazando como resposta inválida.
         resposta = cliente.chat.completions.create(
             model=config.modelo,
             messages=mensagens,
             temperature=config.temperature,
             max_tokens=config.max_tokens,
-            extra_body={"enable_thinking": False},
+            extra_body={"enable_thinking": False, "reasoning_effort": "none"},
         )
     except APITimeoutError:
         raise ErroAnalise(

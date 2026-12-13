@@ -12,12 +12,12 @@ devolve, usando um único LLM:
 
 ## Situação
 
-UC-006 implementado: além do fluxo ponta a ponta (`stdin → LLM → JSON validado`) com as falhas
-previsíveis tratadas em mensagem clara no stderr (sem traceback) e da entrega a terceiros, o
-programa agora registra o andamento da execução em `stderr` via `logging` da biblioteca padrão —
-início com o tamanho da entrada, cada tentativa, a categoria de cada falha e o sucesso com a
-duração. Nenhum log contém a chave, o texto dos ingredientes ou a resposta bruta do modelo; o
-`stdout` continua reservado ao JSON validado.
+UC-008 implementado (último do nível Avançado): além do CLI completo (`stdin → LLM → JSON
+validado`, falhas previsíveis em mensagem clara, logs sem segredos no stderr e suíte offline),
+o mesmo núcleo agora atende por HTTP numa casca mínima — `POST /analisar` devolve **o mesmo
+JSON** que o `stdout` do CLI, serializado pela mesma função. A imagem Docker é construída
+localmente (309 MB, sem `.env`) e enviada ao portal com `docker save`. O `stdout` continua
+reservado ao JSON validado.
 
 Para rodar os testes localmente (**não precisa de `.env` nem de rede** — ver
 [Testes sem chamada real](#testes-sem-chamada-real)):
@@ -117,13 +117,14 @@ lista exatamente essas variáveis.
 
 | Variável | Obrigatória? | Para que serve | Padrão se omitida |
 | --- | --- | --- | --- |
-| `LLM_BASE_URL` | Sim | Endereço da API compatível com OpenAI do portal (precisa começar com `http://` ou `https://`). | — |
+| `LLM_BASE_URL` | Sim | Endereço da API compatível com OpenAI do portal (precisa começar com `http://` ou `https://`). O cliente não verifica o certificado TLS: a LLM interna usa certificado autogerado (guia da plataforma). | — |
 | `LLM_MODEL` | Sim | Nome do modelo a usar no portal. | — |
 | `LLM_API_KEY` | Não | Chave de acesso. O servidor interno não a valida; ausente, vai o placeholder `not-needed`. | `not-needed` |
 | `LLM_TIMEOUT_SEGUNDOS` | Não | Segundos de espera máxima por chamada ao LLM (inteiro > 0). | `120` |
 | `LLM_MAX_TENTATIVAS` | Não | Máximo de tentativas para falhas reenviáveis (inteiro > 0). | `3` |
 | `LLM_TEMPERATURE` | Não | Temperatura da geração, número entre 0 e 2. | `1.0` |
 | `LLM_MAX_TOKENS` | Não | Limite de tokens da resposta (inteiro > 0). | portal usa o próprio limite |
+| `PORTA` | Não | Porta **interna** em que o servidor HTTP escuta (só `python -m analisador_rotulos.servidor`). A porta pública nunca é fixada: o portal sorteia uma a cada redeploy. | `8080` |
 
 ## Falhas tratadas e suas mensagens
 
@@ -197,6 +198,117 @@ Executada em 2026-12-11 num diretório novo, **sem `.env`**, seguindo só este R
   já faziam; `requirements.txt` passou de faixas (`>=`) para versões fixas (`==`) para tornar a
   instalação reproduzível; e a fixture de `tests/conftest.py` garante o isolamento em todos.
 
+## Rodando no portal (UC-008)
+
+O portal de containers só aceita imagem enviada da sua máquina (ele não compila Dockerfile) e
+só expõe a aplicação por HTTP. A casca `analisador_rotulos/servidor.py` existe para isso: um
+endpoint só, `POST /analisar`, com o mesmo núcleo do CLI — zero lógica nova.
+
+Passo a passo do deploy:
+
+```bash
+# 1. Build local (a imagem resultante tem ~309 MB — o limite do portal é 1024 MB).
+docker build -t <seu-identificador>:latest .
+
+# 2. Compactar para upload.
+docker save --output app.tar <seu-identificador>:latest
+
+# 3. No dashboard do portal: enviar o .tar, informar a porta interna 8080 e as variáveis
+#    de ambiente do formulário — LLM_BASE_URL, LLM_MODEL, LLM_API_KEY e PORTA=8080.
+#    Nunca coloque segredos na imagem: ela não contém .env (conferido abaixo).
+
+# 4. Iniciar e acessar pela porta pública aleatória exibida no dashboard:
+curl -X POST http://<host>:<porta-publica>/analisar \
+     -H 'Content-Type: application/json' \
+     -d '{"ingredientes": "leite em pó, sal"}'
+```
+
+O corpo da requisição vai **no POST** (não na URL): a request line do gateway do portal é
+limitada a ~4 KB; texto maior que isso no corpo é aceito normalmente.
+
+### Testando pelo Postman
+
+O Postman monta a requisição inteira a partir de um comando curl: copie o bloco abaixo, cole em
+**Import → Raw text** e clique Import (ou monte à mão: POST, aba Body → raw → JSON). Troque
+apenas `<host>` e `<porta-publica>` pelos valores exibidos no dashboard — eles mudam a cada
+redeploy, então não vale fixá-los em lugar nenhum:
+
+```bash
+curl -X POST http://<host>:<porta-publica>/analisar \
+     -H 'Content-Type: application/json' \
+     -d '{"ingredientes": "leite em pó, sal, ácido ascórbico (INS 300)"}'
+```
+
+Um ajuste antes do primeiro Send: em **Settings → Request timeout in ms**, defina `300000`
+(5 minutos). Com o raciocínio do modelo desligado a resposta costuma vir em segundos, mas logo
+depois de iniciar o container a LLM interna pode demorar mais para esquentar — sem esse timeout
+o Postman corta a conexão antes da resposta chegar.
+
+Para exercitar os erros, basta mudar o corpo ou o método: `{}` devolve `400` com categoria
+`corpo-malformado`; GET na mesma URL devolve `404` com `rota-inexistente`. Nenhum desses testes
+expõe credencial: a chave fica nas variáveis de ambiente do container, nunca na requisição.
+
+### Evidências da casca (2026-12-11)
+
+Teste local com a imagem construída exatamente como acima (`docker run` com as variáveis reais
+do portal), e com o servidor rodando direto no WSL (`PORTA=8123 python -m
+analisador_rotulos.servidor`). Capturas em `artifacts/`:
+
+- **Requisição válida** → `HTTP 200` em ~3–4 s, corpo = JSON validado pelo contrato
+  (3 ingredientes com status explícito, aditivo decodificado, disclaimer presente) —
+  `uc008_http_local.json`, `uc008_evidencia_sucesso.txt`.
+- **Falha controlada 1** — corpo vazio → `HTTP 400` com
+  `{"categoria": "corpo-malformado", ...}` — `uc008_evidencia_falha.txt`.
+- **Falha controlada 2** — container sem `LLM_API_KEY` (placeholder enviado à API real) →
+  `HTTP 500` com `{"categoria": "credencial-invalida", "mensagem": "O portal recusou a
+  credencial. Confira LLM_API_KEY no seu ambiente."}` — prova de que a imagem funciona sem
+  segredo embutido e trata a recusa do portal — `uc008_container_sem_key.txt`.
+- **Rota errada** → `HTTP 404` com `{"categoria": "rota-inexistente", ...}`.
+- **Imagem limpa** — `docker history` sem `.env`; listagem de `/app` dentro do container traz
+  só `analisador_rotulos/` e `requirements.txt`.
+
+**Acesso pela porta pública do portal:** feito em 2026-12-13 — container `18-25211391-0`
+publicado no portal com a imagem `danilogmouragmailcom.tar` e a LLM interna do curso
+(`qwen3.5:9b-q4_K_M`). Capturas em `artifacts/`:
+
+- POST válido → `HTTP 200` com JSON validado (primeira análise ~223 s fria; seguinte ~44 s,
+  modelo esquentando) — `uc008_portal_sucesso.txt`, `uc008_portal_quente.txt`;
+- **após o redeploy com o controle de thinking corrigido** (porta 33856): POST válido →
+  `HTTP 200 em ~5 s` (`uc008_portal_pensamento_off.txt`) e corpo vazio → `HTTP 400`
+  `corpo-malformado`;
+- corpo vazio → `HTTP 400` categoria `corpo-malformado` — `uc008_portal_falha.txt`;
+- GET `/` → `HTTP 404` categoria `rota-inexistente` (casca respondendo fora do POST);
+- logo após o boot, 3× `indisponivel` em ~40 s (LLM ainda subindo) tratadas como falha
+  previsível — visíveis no log do dashboard, sem traceback.
+
+Config usada no formulário (também em `artifacts/portal-devel-llm-config.md`): as quatro
+variáveis acima + `LLM_TIMEOUT_SEGUNDOS=240`. Com o thinking desligado pelo campo certo
+(`reasoning_effort="none"`), a mesma análise que levava ~223 s passou a levar ~5 s — o
+gigante era o raciocínio embutido, não o carregamento do modelo. A porta pública muda a
+cada redeploy (33855 → 33856); nunca está fixada em código.
+
+## Configurações descobertas no deploy (portal)
+
+Três decisões que só o teste real contra o portal revelou — cada uma já está no código,
+com justificativa no comentário do local:
+
+1. **TLS sem verificação de certificado** (`analise.py::_cliente`). A LLM interna do
+   portal usa certificado autogerado; o guia da plataforma manda desativar a verificação
+   no cliente HTTP. Sem isso, toda chamada ao servidor interno falharia em handshake. O
+   tráfego continua criptografado — apenas a identidade do servidor não é validada, o
+   que é aceitável no ambiente fechado e monitorado do curso.
+2. **Thinking desligado por dois campos juntos** (`extra_body` em `chamar_llm`). Cada
+   backend entende um campo e ignora o estranho: `enable_thinking=false` funciona na API
+   cloud atual (medição 2026-12-13: com ele, `reasoning_content` some da resposta); no
+   servidor-alvo Ollama/Qwen3.5 quem desliga é `reasoning_effort="none"` (a camada
+   OpenAI expõe o thinking como `reasoning_content`, e o valor `"none"` é o documentado).
+   Enviar os dois torna a chamada correta nos dois servidores sem configuração extra.
+3. **Timeout maior no formulário do portal** (`LLM_TIMEOUT_SEGUNDOS=240`). No deploy
+   real com o modelo interno frio, a primeira análise levou ~223 s (a segunda, ~44 s) —
+   acima do padrão de 120 s, que devolveu `504 timeout`. O reenvio imediato de falhas
+   `indisponivel` também se provou no portal: o primeiro POST após o boot caiu nas 3
+   tentativas em ~0,3 s (LLM ainda subindo, como o guia avisa) e o seguinte funcionou.
+
 ## Como o projeto é organizado
 
 | Caminho | Para que serve |
@@ -205,7 +317,8 @@ Executada em 2026-12-11 num diretório novo, **sem `.env`**, seguindo só este R
 | [docs/PRD.md](docs/PRD.md) | O que o produto faz e por quê (requisitos de negócio). |
 | [docs/specs/](docs/specs/00-DECOMPOSICAO.md) | Os 8 casos de uso, em ordem de implementação. |
 | [docs/referencias/](docs/referencias/enunciado-oficial-p0.md) | Enunciado oficial do P0 (transcrição). |
-| `analisador_rotulos/` | Código do analisador (config, contrato, análise, ponto de entrada). |
+| `analisador_rotulos/` | Código do analisador (config, contrato, análise, ponto de entrada, servidor HTTP). |
+| `Dockerfile` / `.dockerignore` | Imagem mínima para o portal (UC-008): build local, `docker save`, upload. |
 | `.github/prompts/` | Prompts do processo: brainstorm → PRD → specs → implementação. |
 | `.github/skills/` | Como implementar (`implementacao`) e revisar (`revisao`). |
 

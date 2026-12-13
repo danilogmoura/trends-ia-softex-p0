@@ -27,6 +27,10 @@ PADRAO_MAX_TENTATIVAS = 3
 PADRAO_TEMPERATURE = 1.0
 PADRAO_MAX_TOKENS = None
 
+# Padrão documentado (UC-008): porta interna do servidor HTTP; o portal publica o
+# container numa porta pública aleatória, então nada aqui fixa a porta externa.
+PADRAO_PORTA = 8080
+
 # O LLM do portal não valida credencial; o protocolo OpenAI só exige um valor
 # não vazio na SDK. Ambiente fechado usa o placeholder (mesma prática do simple-llm).
 CHAVE_PLACEHOLDER = "not-needed"
@@ -55,6 +59,7 @@ class ConfigLLM:
     max_tentativas: int = PADRAO_MAX_TENTATIVAS
     temperature: float = PADRAO_TEMPERATURE
     max_tokens: int | None = PADRAO_MAX_TOKENS
+    porta: int = PADRAO_PORTA
 
 
 def _exigir(nome: str) -> str:
@@ -124,4 +129,6 @@ def carregar_config() -> ConfigLLM:
         max_tentativas=_inteiro_positivo("LLM_MAX_TENTATIVAS", PADRAO_MAX_TENTATIVAS),
         temperature=temperature,
         max_tokens=max_tokens,
+        # UC-008: só o servidor usa; lida aqui para manter o ambiente num único guardião.
+        porta=_inteiro_positivo("PORTA", PADRAO_PORTA),
     )

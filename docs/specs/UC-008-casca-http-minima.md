@@ -7,7 +7,7 @@
 | Layer | Interface |
 | Nivel | Avancado |
 | Depends On | [UC-007] |
-| Status | PENDING |
+| Status | COMPLETED |
 
 > Requisito vindo do portal fechado (só acesso web, sem shell), não do P0 — ver `AGENTS.md`,
 > "Arquitetura e ambiente". Por isso é o mínimo: um módulo `servidor.py`, uma função de

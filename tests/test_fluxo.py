@@ -309,7 +309,7 @@ def test_chamar_llm_desliga_pensamento_do_portal(monkeypatch):
     config = ConfigLLM(base_url="https://portal.example/v1", modelo="m", chave="k")
     chamar_llm(config, montar_mensagens("leite"))
     chamada = falso.chamadas[-1]  # a última é a única chamada de rede
-    assert chamada["extra_body"] == {"enable_thinking": False}
+    assert chamada["extra_body"] == {"enable_thinking": False, "reasoning_effort": "none"}
 
 
 # ---------- chamar_llm traduz exceções da openai (núcleo fechado sob conexão) ----------
@@ -685,7 +685,9 @@ def _nomes_no_env_example() -> set[str]:
 
 def test_env_example_lista_exatamente_as_variaveis_lidas_por_config():
     # Critério da spec: prova por leitura — não há comportamento a exercitar entre dois arquivos.
-    assert _nomes_no_env_example() == set(VARIAVEIS_CONFIG)
+    # PORTA é variável do servidor HTTP (UC-008), lida pelo mesmo guardião mas fora das LLM_*;
+    # o teste de que ela entra na config está em tests/test_servidor.py.
+    assert _nomes_no_env_example() == set(VARIAVEIS_CONFIG) | {"PORTA"}
 
 
 def test_env_example_nao_contem_valor_de_credencial():

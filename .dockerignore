@@ -1,0 +1,16 @@
+# Nada sensível nem local entra na imagem enviada ao portal (UC-008).
+.env
+.venv
+.pytest_cache
+__pycache__/
+*.py[cod]
+tests/
+docs/
+artifacts/
+scripts/
+.github/
+.vscode/
+AGENTS.md
+README.md
+.gitignore
+.env.example

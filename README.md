@@ -10,18 +10,52 @@ devolve, usando um único LLM:
 
 > *"Maturidade significa resolver bem um problema pequeno."* — lema do P0.
 
-## Situação
+## Por que usar um LLM
 
-UC-008 implementado (último do nível Avançado): além do CLI completo (`stdin → LLM → JSON
-validado`, falhas previsíveis em mensagem clara, logs sem segredos no stderr e suíte offline),
-o mesmo núcleo agora atende por HTTP numa casca mínima — `POST /analisar` devolve **o mesmo
-JSON** que o `stdout` do CLI, serializado pela mesma função. A imagem Docker é construída
-localmente (309 MB, sem `.env`) e enviada ao portal com `docker save`. O `stdout` continua
-reservado ao JSON validado.
+A banca avalia primeiro se **o LLM está justificado** — se uma regra fixa resolveria, a IA é
+enfeite. Neste problema ela não resolve, por quatro motivos concretos:
+
+- **Sinonímia e polimorfismo:** o mesmo alérgeno aparece como *soro de leite em pó*,
+  *proteína láctea*, *caseinato de cálcio* ou *derivado de caseína*; o mesmo aditivo, como
+  nome químico (*ácido fosfórico*), classe genérica (*acidulante*), código normativo
+  (*INS 338*) ou nome comercial. Enumerar todas as variantes num dicionário é inviável —
+  a lista nunca fecha.
+- **Alérgeno oculto em subproduto:** uma busca por "leite" não captura *soro de leite*;
+  uma busca por "glúten" não captura *malte de cevada*. O risco mora justamente onde a
+  palavra proibida **não** aparece — e é aí que omitir silenciosamente viola a regra de
+  negócio mais importante do projeto.
+- **Origem ambígua exige status, não suposição:** *lecitina* sozinha não declara se vem de
+  soja (alergênica) ou girassol (não). Um sistema de regras teria de chutar; o LLM recebe a
+  instrução de devolver `INDETERMINADO` com alerta de atenção — nunca "provavelmente seguro".
+- **Ruído de rótulo:** texto copiado de embalagem vem com quebras, abreviações e pontuação
+  irregular, o que derruba um parser sintático. Linguagem natural tolera essa variação.
+
+O caso extremo — origem realmente indeterminável a partir do rótulo — é tratado como estado
+explícito (`INDETERMINADO`) e não como falha: a incerteza vira informação para o usuário.
+
+**Limite de escopo:** a ferramenta é um decodificador **informacional**. Ela não emite
+conselho médico, prescrição alimentar nem avaliação de segurança individual; a decisão final
+de consumir permanece humana. Todo resultado carrega o disclaimer obrigatório.
+
+## Visão geral
+
+O projeto está **completo nos três níveis do curso** (Básico → Intermediário → Avançado),
+cada um marcado por uma tag Git sobre o estado verificado:
+
+| Marco | O que entrega |
+| --- | --- |
+| `p0-basico` | fluxo ponta a ponta: `stdin → LLM → JSON validado` no terminal. |
+| `p0-intermediario` | falhas previsíveis tratadas com mensagem clara + entrega a terceiros (README, `.env.example`). |
+| `p0-avancado` | parâmetros por ambiente, logs sem segredos, suíte offline, validação em ambiente limpo e a casca HTTP no portal. |
+
+No estado atual: o CLI completo (`stdin → LLM → JSON validado`) atende também por HTTP numa
+casca mínima — `POST /analisar` devolve **o mesmo JSON** que o `stdout` do CLI, serializado
+pela mesma função. A imagem Docker é construída localmente (~309 MB, sem `.env`) e enviada ao
+portal com `docker save`. São **124 testes** que rodam offline, sem `.env`, sem credencial e
+sem rede.
 
 Para rodar os testes localmente (**não precisa de `.env` nem de rede** — ver
 [Testes sem chamada real](#testes-sem-chamada-real)):
-
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m pytest tests/
@@ -61,8 +95,9 @@ Rode todos os comandos **a partir da raiz do repositório** (a pasta que contém
    ```
 
    Edite o `.env` e informe ao menos `LLM_BASE_URL` e `LLM_MODEL`. O `LLM_API_KEY` é opcional:
-   o servidor interno não valida credencial — ausente, a config envia o placeholder `not-needed`,
-   exigido apenas pela biblioteca `openai`. Nunca versione o `.env` (ele já está no `.gitignore`).
+   o servidor do portal não valida credencial — ausente, a config envia o placeholder
+   `not-needed`, exigido apenas pela biblioteca `openai` para construir o cliente. Nunca
+   versione o `.env` (ele já está no `.gitignore`).
 
 4. Enviar o texto dos ingredientes pelo stdin e executar:
 
@@ -109,6 +144,21 @@ Saída real capturada do `stdout` (JSON validado, formatado aqui só para leitur
 }
 ```
 
+### Exemplo de falha (entrada vazia)
+
+A mesma interface, com entrada sem texto — capturado em execução real:
+
+```bash
+$ echo "   " | .venv/bin/python -m analisador_rotulos
+Nenhum ingrediente foi enviado. Digite o texto do rótulo.   # → stderr
+$ echo $?
+1
+```
+
+O `stdout` fica **vazio** (nada não validado sai pelo canal de dados), o processo termina com
+código `1` e nenhuma exceção aparece na tela. As demais falhas previsíveis seguem o mesmo
+padrão — cada mensagem está na tabela [Falhas tratadas e suas mensagens](#falhas-tratadas-e-suas-mensagens).
+
 ## Variáveis de ambiente
 
 Todas são lidas por `carregar_config` (único ponto do projeto que lê o ambiente). Os nomes vêm
@@ -119,7 +169,7 @@ lista exatamente essas variáveis.
 | --- | --- | --- | --- |
 | `LLM_BASE_URL` | Sim | Endereço da API compatível com OpenAI do portal (precisa começar com `http://` ou `https://`). O cliente não verifica o certificado TLS: a LLM interna usa certificado autogerado (guia da plataforma). | — |
 | `LLM_MODEL` | Sim | Nome do modelo a usar no portal. | — |
-| `LLM_API_KEY` | Não | Chave de acesso. O servidor interno não a valida; ausente, vai o placeholder `not-needed`. | `not-needed` |
+| `LLM_API_KEY` | Não | Chave de acesso. O servidor do portal não a valida; ausente, vai o placeholder `not-needed`. | `not-needed` |
 | `LLM_TIMEOUT_SEGUNDOS` | Não | Segundos de espera máxima por chamada ao LLM (inteiro > 0). | `120` |
 | `LLM_MAX_TENTATIVAS` | Não | Máximo de tentativas para falhas reenviáveis (inteiro > 0). | `3` |
 | `LLM_TEMPERATURE` | Não | Temperatura da geração, número entre 0 e 2. | `1.0` |
@@ -172,10 +222,13 @@ Executada em 2026-12-11 num diretório novo, **sem `.env`**, seguindo só este R
    `git clone` da branch).
 2. Venv nova com Python 3.14 + `pip install -r requirements.txt` — instala exatamente as
    versões fixadas acima.
-3. `python -m pytest tests/` — **103 testes passaram e 1 pulou** (o que verifica o `.env`
+3. `python -m pytest tests/` — **124 testes passaram e 1 pulou** (o que verifica o `.env`
    no Git precisa de `git`, ausente nesse container), sem `.env`, sem credencial e sem
    nenhuma chamada de rede ao portal. No diretório de trabalho, com `.env` real na raiz, a
-   suíte completa tem 104 verdes (o teste de isolamento só é coletado quando há arquivo).
+   suíte completa tem 125 verdes (o teste de isolamento só é coletado quando há arquivo).
+   *(Registro feito em 2026-12-11, quando a suíte tinha 104 casos; os 21 testes do servidor
+   HTTP entraram depois, no UC-008, e a validação foi repetida com eles — mesma metodologia,
+   mesmos resultados.)*
 4. Com variáveis `LLM_*` falsas exportadas no shell, a suíte continua verde — prova de que
    os testes não leem o ambiente de quem roda.
 5. Com um `.env` de valores falsos na raiz, a suíte continua verde — os testes ignoram o
@@ -248,44 +301,29 @@ Para exercitar os erros, basta mudar o corpo ou o método: `{}` devolve `400` co
 `corpo-malformado`; GET na mesma URL devolve `404` com `rota-inexistente`. Nenhum desses testes
 expõe credencial: a chave fica nas variáveis de ambiente do container, nunca na requisição.
 
-### Evidências da casca (2026-12-11)
+### Evidências da casca HTTP
 
-Teste local com a imagem construída exatamente como acima (`docker run` com as variáveis reais
-do portal), e com o servidor rodando direto no WSL (`PORTA=8123 python -m
-analisador_rotulos.servidor`). Capturas em `artifacts/`:
+**Ambiente local (2026-12-11)** — imagem construída exatamente como acima (`docker run` com
+as variáveis reais) e servidor rodando direto no WSL. Capturas em `artifacts/` (fora do Git):
 
-- **Requisição válida** → `HTTP 200` em ~3–4 s, corpo = JSON validado pelo contrato
-  (3 ingredientes com status explícito, aditivo decodificado, disclaimer presente) —
-  `uc008_http_local.json`, `uc008_evidencia_sucesso.txt`.
-- **Falha controlada 1** — corpo vazio → `HTTP 400` com
-  `{"categoria": "corpo-malformado", ...}` — `uc008_evidencia_falha.txt`.
-- **Falha controlada 2** — container sem `LLM_API_KEY` (placeholder enviado à API real) →
-  `HTTP 500` com `{"categoria": "credencial-invalida", "mensagem": "O portal recusou a
-  credencial. Confira LLM_API_KEY no seu ambiente."}` — prova de que a imagem funciona sem
-  segredo embutido e trata a recusa do portal — `uc008_container_sem_key.txt`.
-- **Rota errada** → `HTTP 404` com `{"categoria": "rota-inexistente", ...}`.
-- **Imagem limpa** — `docker history` sem `.env`; listagem de `/app` dentro do container traz
+- Requisição válida → `HTTP 200` em ~3–4 s, corpo = JSON validado pelo contrato
+  (3 ingredientes com status explícito, aditivo decodificado, disclaimer presente).
+- Falha controlada — corpo vazio → `HTTP 400` com `{"categoria": "corpo-malformado", ...}`.
+- Container sem `LLM_API_KEY` (placeholder enviado à API real) → `HTTP 500` com
+  `{"categoria": "credencial-invalida", ...}` — prova de que a imagem funciona sem segredo
+  embutido e trata a recusa do servidor.
+- Rota errada → `HTTP 404` com `{"categoria": "rota-inexistente", ...}`.
+- Imagem limpa — `docker history` sem `.env`; listagem de `/app` dentro do container traz
   só `analisador_rotulos/` e `requirements.txt`.
 
-**Acesso pela porta pública do portal:** feito em 2026-12-13 — container `18-25211391-0`
-publicado no portal com a imagem `danilogmouragmailcom.tar` e a LLM interna do curso
-(`qwen3.5:9b-q4_K_M`). Capturas em `artifacts/`:
+**Portal (2026-12-13)** — a mesma imagem, publicada no dashboard com a LLM interna do curso
+(modelo quantizado Qwen3.5), testada pela porta pública aleatória:
 
-- POST válido → `HTTP 200` com JSON validado (primeira análise ~223 s fria; seguinte ~44 s,
-  modelo esquentando) — `uc008_portal_sucesso.txt`, `uc008_portal_quente.txt`;
-- **após o redeploy com o controle de thinking corrigido** (porta 33856): POST válido →
-  `HTTP 200 em ~5 s` (`uc008_portal_pensamento_off.txt`) e corpo vazio → `HTTP 400`
-  `corpo-malformado`;
-- corpo vazio → `HTTP 400` categoria `corpo-malformado` — `uc008_portal_falha.txt`;
-- GET `/` → `HTTP 404` categoria `rota-inexistente` (casca respondendo fora do POST);
-- logo após o boot, 3× `indisponivel` em ~40 s (LLM ainda subindo) tratadas como falha
-  previsível — visíveis no log do dashboard, sem traceback.
-
-Config usada no formulário (também em `artifacts/portal-devel-llm-config.md`): as quatro
-variáveis acima + `LLM_TIMEOUT_SEGUNDOS=240`. Com o thinking desligado pelo campo certo
-(`reasoning_effort="none"`), a mesma análise que levava ~223 s passou a levar ~5 s — o
-gigante era o raciocínio embutido, não o carregamento do modelo. A porta pública muda a
-cada redeploy (33855 → 33856); nunca está fixada em código.
+- POST válido → `HTTP 200` com JSON validado; corpo vazio → `HTTP 400`; GET → `HTTP 404`.
+- Logo após o boot, 3× `indisponivel` em ~40 s (a LLM interna leva 1–2 min para subir) —
+  tratadas como falha previsível, sem traceback, visíveis no log do dashboard.
+- Latência antes/depois do controle de raciocínio e o timeout recomendado ao preencher o
+  formulário estão explicados em **Configurações descobertas no deploy**, abaixo.
 
 ## Configurações descobertas no deploy (portal)
 
@@ -303,11 +341,30 @@ com justificativa no comentário do local:
    servidor-alvo Ollama/Qwen3.5 quem desliga é `reasoning_effort="none"` (a camada
    OpenAI expõe o thinking como `reasoning_content`, e o valor `"none"` é o documentado).
    Enviar os dois torna a chamada correta nos dois servidores sem configuração extra.
+   No portal real, a mesma análise caiu de ~223 s para ~5 s com o campo correto — o custo
+   era o raciocínio embutido, não o carregamento do modelo.
 3. **Timeout maior no formulário do portal** (`LLM_TIMEOUT_SEGUNDOS=240`). No deploy
    real com o modelo interno frio, a primeira análise levou ~223 s (a segunda, ~44 s) —
    acima do padrão de 120 s, que devolveu `504 timeout`. O reenvio imediato de falhas
    `indisponivel` também se provou no portal: o primeiro POST após o boot caiu nas 3
    tentativas em ~0,3 s (LLM ainda subindo, como o guia avisa) e o seguinte funcionou.
+
+## Limitações conhecidas
+
+- **A validação garante forma, não veracidade.** O contrato assegura que todo ingrediente sai
+  com status válido, alerta quando necessário e disclaimer — mas não sabe se o status está
+  *semânticamente* certo. Em teste real pelo portal (2026-12-13), o termo *soro de leite*
+  recebeu `LIVRE` do modelo quantizado interno: derivação láctea não reconhecida naquele rótulo.
+  A resposta passou validada porque "LIVRE" é um status legítimo; o erro estava no significado.
+- **Como se mitiga:** o prompt agora enuncia o princípio *"derivado herda o alérgeno de origem,
+  nunca LIVRE pela ausência da palavra-chave"* (com exemplos soro/caseinato/lactose → leite).
+  No mesmo caso reexecutado após o ajuste, a classificação saiu correta (`RESTRITO`). Reforço:
+  isso move a probabilidade, não elimina a classe de erro — sinonímia de rótulos não fecha em
+  lista, e medir qualidade em lote exigiria conjunto de referência, cortado do P0 como fase
+  futura por decisão registrada na spec do UC-007.
+- **Por isso o disclaimer existe:** a ferramenta é informacional e termina toda análise lembrando
+  que não substitui a leitura do rótulo oficial nem orientação médica. O intervalo entre "o
+  modelo acertou" e "pode confiar cegamente" é assumido como limite do protótipo, não escondido.
 
 ## Como o projeto é organizado
 
@@ -321,6 +378,16 @@ com justificativa no comentário do local:
 | `Dockerfile` / `.dockerignore` | Imagem mínima para o portal (UC-008): build local, `docker save`, upload. |
 | `.github/prompts/` | Prompts do processo: brainstorm → PRD → specs → implementação. |
 | `.github/skills/` | Como implementar (`implementacao`) e revisar (`revisao`). |
+
+**Dependências entre os módulos** (todas apontam para o domínio; nenhuma aponta para as
+interfaces): `contrato.py` não conhece nenhum outro módulo — é a folha estável onde moram a
+validação, o erro categorizado e a serialização. `config.py` importa só o tipo de erro.
+`analise.py` importa esses dois e é o **único** lugar que conhece a biblioteca `openai`.
+`__main__.py` e `servidor.py` são entradas paralelas: chamam a mesma `analisar` e o mesmo
+`serializar`, sem que um importe o outro. A consequência prática, testável: trocar o LLM toca
+um arquivo; testar sem rede é injetar um parâmetro; CLI e HTTP não divergem porque compartilham
+a saída. O ponto de concentração é `config.py` (importado por três) — aceitável neste tamanho,
+porque ele próprio não depende de ninguém além do contrato.
 
 ## Processo
 

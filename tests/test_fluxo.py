@@ -252,6 +252,9 @@ def test_prompt_system_contem_as_regras_do_contrato():
         assert status in sistema
     assert "provavelmente seguro" in sistema  # proibição explícita
     assert "disclaimer" in sistema  # exigência do disclaimer
+    # Regra de derivados (2026-12-13, após erro real com "soro de leite" no portal):
+    # o princípio "derivado herda o alérgeno de origem" tem de estar no prompt.
+    assert "nunca LIVRE pela ausência da palavra-chave" in sistema
 
 
 # ---------- chamar_llm com cliente OpenAI falso ----------

@@ -583,10 +583,12 @@ def test_erro_esgotado_nunca_contem_a_chave():
 
 
 def test_isolamento_config_real_falha_antes_de_qualquer_chamada():
-    """Prova viva do isolamento: com o `.env` real funcionando na raiz, `carregar_config`
-    ainda deve falhar citando a variável ausente — a fixture removeu as `LLM_*` e tirou o
-    cwd da raiz. Se a fixture for apagada, este teste lê o .env real e FALHA; se o portal
-    estiver acessível, chega a chamá-lo — isolamento quebrado nunca passa despercebido."""
+    """Prova viva do isolamento: mesmo com um `.env` real na raiz, `carregar_config` deve
+    falhar citando a variável ausente — a fixture removeu as `LLM_*` e tirou o cwd da raiz,
+    então nem o arquivo nem o ambiente chegam aqui. Se a fixture for apagada e houver um
+    `.env` válido na raiz, a config carrega em vez de levantar e este teste fica vermelho.
+    O nome diz 'antes de qualquer chamada' porque a falha vem da config, não da rede: o
+    teste nunca abre conexão com o portal."""
     with pytest.raises(ErroAnalise) as info:
         carregar_config()
     assert "variável de ambiente obrigatória ausente" in info.value.mensagem
@@ -653,12 +655,15 @@ def test_main_entrada_vazia_saida_um_sem_chamada_e_sem_traceback(monkeypatch, ca
     config = ConfigLLM(base_url="b", modelo="m", chave="k")
     chamadas = []
 
-    def chamar_proibido(config_, mensagens):
+    def chamar_registrando(config_, mensagens):
+        # Retorna texto inválido em vez de explodir: assim, se o guard de entrada vazia
+        # sumir, o LLM é chamado de verdade, a contagem vira 1 e o teste falha pelo motivo
+        # certo — não porque o falso levantou antes de registrar.
         chamadas.append(1)
-        raise AssertionError("entrada vazia nunca pode chegar ao LLM")
+        return "não é json"
 
     def analisar_real(texto, cfg):
-        return analisar(texto, cfg, chamar=chamar_proibido)
+        return analisar(texto, cfg, chamar=chamar_registrando)
 
     monkeypatch.setattr(__main__, "carregar_config", lambda: config)
     monkeypatch.setattr(__main__, "analisar", analisar_real)
@@ -719,7 +724,6 @@ def test_env_local_nao_esta_versionado():
 
 # ---------- UC-006: logs de execução sem segredos ----------
 
-CHAVE_TESTE = "chave-secreta-uc006"
 TEXTO_ENTRADA = "leite em pó, sal e ácido ascórbico (INS 300)"
 
 
@@ -727,9 +731,9 @@ def _textos_dos_registros(caplog):
     return [registro.getMessage() for registro in caplog.records]
 
 
-def test_analisar_registra_inicio_tentativa_e_sucesso_sem_segredos(caplog):
+def test_analisar_registra_inicio_tentativa_e_sucesso_sem_segredos(caplog, chave_de_teste):
     """AC 1: com `chamar` falso, os registros têm início, tentativa e sucesso; nenhum vaza segredo."""
-    config = ConfigLLM(base_url="b", modelo="m", chave=CHAVE_TESTE)
+    config = ConfigLLM(base_url="b", modelo="m", chave=chave_de_teste)
     with caplog.at_level(logging.INFO, logger="analisador_rotulos"):
         analisar(TEXTO_ENTRADA, config, chamar=lambda c, msgs: _resposta_json())
     textos = _textos_dos_registros(caplog)
@@ -738,15 +742,15 @@ def test_analisar_registra_inicio_tentativa_e_sucesso_sem_segredos(caplog):
     assert any("tentativa 1 de" in t for t in textos)
     assert any("concluída" in t for t in textos)  # sucesso com duração
     # Nenhum segredo aparece nos registros.
-    assert CHAVE_TESTE not in joined
+    assert chave_de_teste not in joined
     assert TEXTO_ENTRADA not in joined
     assert _resposta_json() not in joined
     assert "não substitui orientação médica" not in joined  # trecho da resposta bruta
 
 
-def test_analisar_entrada_vazia_registra_apenas_o_tamanho(caplog):
+def test_analisar_entrada_vazia_registra_apenas_o_tamanho(caplog, chave_de_teste):
     """Entrada vazia bloqueia antes do primeiro log: nem o texto (vazio) é registrado."""
-    config = ConfigLLM(base_url="b", modelo="m", chave=CHAVE_TESTE)
+    config = ConfigLLM(base_url="b", modelo="m", chave=chave_de_teste)
     with caplog.at_level(logging.INFO, logger="analisador_rotulos"):
         with pytest.raises(ErroAnalise):
             analisar("   ", config, chamar=lambda c, msgs: _resposta_json())
@@ -761,12 +765,12 @@ def test_analisar_entrada_vazia_registra_apenas_o_tamanho(caplog):
         pytest.param("resposta-invalida", lambda: "prosa em vez de json", id="resposta-invalida"),
     ],
 )
-def test_falha_esgotada_um_registro_por_tentativa_com_categoria(categoria, fabricar, caplog):
+def test_falha_esgotada_um_registro_por_tentativa_com_categoria(categoria, fabricar, caplog, chave_de_teste):
     """AC 2: falha simulada esgotando as tentativas → um registro por tentativa citando a categoria."""
     def chamar_sempre_falha(config_, mensagens):
         return fabricar()
 
-    config = ConfigLLM(base_url="b", modelo="m", chave=CHAVE_TESTE, max_tentativas=3)
+    config = ConfigLLM(base_url="b", modelo="m", chave=chave_de_teste, max_tentativas=3)
     with caplog.at_level(logging.INFO, logger="analisador_rotulos"):
         with pytest.raises(ErroAnalise):
             analisar(TEXTO_ENTRADA, config, chamar=chamar_sempre_falha)
@@ -777,9 +781,9 @@ def test_falha_esgotada_um_registro_por_tentativa_com_categoria(categoria, fabri
     assert sorted(t.split()[3].rstrip(":") for t in falhas) == ["1", "2", "3"]
 
 
-def test_main_em_sucesso_stdout_continua_sendo_json_valido(monkeypatch, capsys):
+def test_main_em_sucesso_stdout_continua_sendo_json_valido(monkeypatch, capsys, chave_de_teste):
     """AC 3: main configura logging no stderr; stdout lido por json.loads sem erro."""
-    config = ConfigLLM(base_url="b", modelo="m", chave=CHAVE_TESTE)
+    config = ConfigLLM(base_url="b", modelo="m", chave=chave_de_teste)
     monkeypatch.setattr(sys, "stdin", io.StringIO(TEXTO_ENTRADA))
     monkeypatch.setattr(__main__, "carregar_config", lambda: config)
     monkeypatch.setattr(
@@ -791,5 +795,5 @@ def test_main_em_sucesso_stdout_continua_sendo_json_valido(monkeypatch, capsys):
     assert dados["ingredientes"][0]["status"] == "RESTRITO"
     # Os logs foram para o stderr, não contaminaram o stdout.
     assert "início da análise" in capturado.err
-    assert CHAVE_TESTE not in capturado.err
+    assert chave_de_teste not in capturado.err
 

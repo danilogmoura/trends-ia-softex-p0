@@ -23,8 +23,6 @@ from analisador_rotulos.analise import analisar
 from analisador_rotulos.config import PADRAO_PORTA, ConfigLLM
 from analisador_rotulos.contrato import ErroAnalise
 
-CHAVE_TESTE = "chave-secreta-uc008"
-
 
 def _resposta_simulada() -> dict:
     """Mesma resposta validada que os demais testes usam, já como dicionário."""
@@ -95,8 +93,8 @@ def test_post_valido_devolve_200_e_mesmo_json_do_cli(servidor_local, monkeypatch
     assert bruto == saida_cli
 
 
-def test_corpo_da_resposta_nao_contem_a_chave(servidor_local, monkeypatch):
-    monkeypatch.setattr(servidor, "carregar_config", lambda: _config_porta())
+def test_corpo_da_resposta_nao_contem_a_chave(servidor_local, monkeypatch, chave_de_teste):
+    monkeypatch.setattr(servidor, "carregar_config", lambda: _config_porta(chave_de_teste))
     monkeypatch.setattr(
         servidor, "analisar", lambda texto, cfg: (_ for _ in ()).throw(
             ErroAnalise("credencial-invalida", "O portal recusou a credencial.")
@@ -104,7 +102,7 @@ def test_corpo_da_resposta_nao_contem_a_chave(servidor_local, monkeypatch):
     )
     status, corpo, _ = servidor_local("POST", "/analisar", {"ingredientes": "leite"})
     assert status == 500
-    assert CHAVE_TESTE not in json.dumps(corpo)
+    assert chave_de_teste not in json.dumps(corpo)
 
 
 # ---------- entrada vazia e corpo malformado → 400 ----------
@@ -285,5 +283,5 @@ def test_porta_do_ambiente_entra_na_config(monkeypatch, tmp_path):
     assert carregar_config().porta == 9090
 
 
-def _config_porta() -> ConfigLLM:
-    return ConfigLLM(base_url="b", modelo="m", chave=CHAVE_TESTE, porta=PADRAO_PORTA)
+def _config_porta(chave: str = "chave-de-teste") -> ConfigLLM:
+    return ConfigLLM(base_url="b", modelo="m", chave=chave, porta=PADRAO_PORTA)

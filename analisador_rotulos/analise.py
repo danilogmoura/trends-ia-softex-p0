@@ -18,6 +18,10 @@ import time
 from .config import ConfigLLM, logger
 from .contrato import STATUS_VALIDOS, ErroAnalise, validar_resposta
 
+# Frase única da categoria 'indisponivel': usada nos três pontos que a levantam
+# (429/5xx, falha de conexão e falha inesperada da SDK) para nunca divergirem.
+_MENSAGEM_INDISPONIVEL = "Não foi possível falar com o portal. Tente novamente em instantes."
+
 
 def _cliente(config: ConfigLLM) -> OpenAI:
     """Cliente OpenAI apontando para o portal; TLS sem verificação de certificado.
@@ -107,24 +111,17 @@ def chamar_llm(config: ConfigLLM, mensagens: list[dict]) -> str:
         # 429 e 5xx são falhas previsíveis de comunicação; outros 4xx (ex.: modelo
         # inexistente) não têm tradução definida na spec — mensagem própria, sem reenvio.
         if erro.status_code == 429 or erro.status_code >= 500:
-            raise ErroAnalise(
-                "indisponivel", "Não foi possível falar com o portal. Tente novamente em instantes."
-            ) from None
+            raise ErroAnalise("indisponivel", _MENSAGEM_INDISPONIVEL) from None
         raise ErroAnalise(
             "config-invalida",
             f"O portal recusou a solicitação (HTTP {erro.status_code}). Confira LLM_MODEL e LLM_BASE_URL.",
         ) from None
     except APIConnectionError:
-        raise ErroAnalise(
-            "indisponivel",
-            "Não foi possível falar com o portal. Tente novamente em instantes.",
-        ) from None
+        raise ErroAnalise("indisponivel", _MENSAGEM_INDISPONIVEL) from None
     except Exception:
         # Falha inesperada da biblioteca nunca vira traceback no terminal: cai na
         # categoria de comunicação, que a política de reenvio de `analisar` trata.
-        raise ErroAnalise(
-            "indisponivel", "Não foi possível falar com o portal. Tente novamente em instantes."
-        ) from None
+        raise ErroAnalise("indisponivel", _MENSAGEM_INDISPONIVEL) from None
     conteudo = resposta.choices[0].message.content if resposta.choices else None
     return conteudo or ""
 

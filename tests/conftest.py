@@ -19,3 +19,13 @@ def ambiente_de_teste_limpo(monkeypatch, tmp_path):
         monkeypatch.delenv(nome, raising=False)
     # `find_dotenv` tem `usecwd=True`: mudar o cwd basta para nunca achar o .env local.
     monkeypatch.chdir(tmp_path)
+
+
+@pytest.fixture
+def chave_de_teste() -> str:
+    """Chave falsa única para toda a suíte: prova que nenhum log, mensagem ou corpo HTTP a vaza.
+
+    Centralizada aqui porque os testes de fluxo e de servidor precisam do mesmo valor; antes
+    cada arquivo declarava o seu, e um deles podia divergir sem que a prova de vazamento cobrisse.
+    """
+    return "chave-secreta-de-teste"
